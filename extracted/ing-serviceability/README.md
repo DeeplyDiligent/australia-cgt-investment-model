@@ -1,10 +1,13 @@
 # ING Broker serviceability calculator — extracted client algorithm
 
-Snapshot taken **2026-07-24T08:38:36+10:00** from:
+Live snapshot refreshed **2026-08-16T09:04:08+10:00** from:
 
 - Host page: <https://broker.ing.com.au/serviceability-calculator.html>
+- Widget scout manifest: <https://calcs.widgetworks.com.au/s/bijepedo/live.json>
 - Embedded app: `wiwo-borrowing-power` **36.2.2**, client `svcing`
 - Live policy config: <https://calcs.widgetworks.com.au/c/bijepedo/live/118>
+
+The 16 August refresh confirmed that the production calculator JavaScript bundles and policy config remain byte-for-byte identical to the 24 July extraction. The refresh adds the exact current host HTML, scout manifest, iframe HTML and stylesheet so the full public delivery chain is preserved.
 
 ## What was found
 
@@ -16,6 +19,10 @@ This is production, bundled JavaScript with minified internal symbol names and n
 
 | File | Purpose |
 |---|---|
+| `host/ing-serviceability-calculator.html` | Exact current ING host page HTML |
+| `host/widget-scout-live.json` | Live manifest resolving calculator build and config URL |
+| `host/widget-calculator-frame.html` | Exact embedded calculator iframe HTML |
+| `css/svcing-index.css` | Original production calculator stylesheet |
 | `js/svcing-index.js` | Original production calculator bundle |
 | `js/svcing-index.pretty.js` | Prettier-formatted full bundle |
 | `js/serviceability-focused-excerpts.js` | Algorithm-focused excerpts: income, tax, HEM, liabilities, DTI, rates, PV/PMT and pass/fail |
@@ -209,10 +216,17 @@ Line numbers refer to `js/svcing-index.pretty.js`:
 ## Integrity hashes
 
 ```text
+ac4ed24eaffe872b35d31636f9d6b1ec4f54de260295b869d448f9897254befd  host/ing-serviceability-calculator.html
+184715ee6cf4a03752c49f972aceb5c0090206a8f9b9942fdd3108d79244b46e  host/widget-scout-live.json
+fb81792c9fda79eacb6ff8bac9882d57c0213a97274fcc3509f4e706a51cea07  host/widget-calculator-frame.html
+b2e06a83a06051d39b04e65de34e0ce2b5bdec71b411988641ad538e08e00c0d  css/svcing-index.css
 a6ee659a8d855fcb8d00a0cda26b5a3fe9aa57a45d93e553f3cba0b96c894efa  js/svcing-index.js
 196ca658b54077a35c873218b7c0126e5cc5f6b86cb98e3b2ed1c37544c820c9  js/svcing-index.pretty.js
+6f6ac4accd2b72b72140e1eacdeb3ed22a1d51ebb620751f3856290d6091727c  js/chunk-vendors.js
+fb3adcc0f2350fe06ec20a3e7c9af3a6b3f1b48f4cb5f30b556f20c0e498bcee  js/00-raven-analytics.js
 39e64efc1f74d4bb4a4c24882da57ffd8592a54e3423e179451a1e53ad64c948  js/serviceability-focused-excerpts.js
 16c064983397f85081e6e5c12277750d5f5994c63582002ababf7f3f249ae977  config/live-118.json
+b87896d3ab9f4f6448627860bbe176f7424246411a111116b8fd784b0c8f88bf  config/live-118.pretty.json
 77036a0f6e279fd1faeb99d5dd0a7faede5c1705ee8bcecd14774d7a0c0e3c11  config/serviceability-policy-focused.json
 ```
 

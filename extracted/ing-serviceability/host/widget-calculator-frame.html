@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+    <meta name="mobile-web-app-capable" content="yes" />
+    <link rel="icon" href="data:;base64,iVBORw0KGgo=" />
+    
+    <title>Loan Servicing Estimate - Calculator</title>
+    
+    <meta name="webauthor" content="Built by Widget Works Pty Ltd. www.widgetworks.com.au"/>
+    <meta name="description" content="Widget Works Borrowing Power" />
+    <link rel="publisher" href="https://google.com/+WidgetworksAuCalculator" />
+    <meta property="og:title" content="Widget Works Borrowing Power"/>
+    <meta property="og:image" content="https://delivery.widgetworks.com.au/assets/wiwo-logo-blue--600.png"/>
+    <meta property="og:url" content="http://widgetworks.com.au/tools/borrowing-power"/>
+    <meta property="og:site_name" content="Widget Works - Interactive web sales tools for finance, superannuation and insurance"/>
+    <meta property="og:type" content="product"/>
+    
+    
+    
+
+  <script defer src="../../assets/js/chunk-vendors.js" integrity="sha384-oA1nOGJk2jEA9El4H0T5/yTYtofQC5QELCsF6wE1P5UoA6bU5s3SKIupcr0B302Y"></script><script defer src="../../assets/js/svcing-index.js" integrity="sha384-ss1qiqHTUy06MD0YdxafAPg7CNa5DLnnKmFYtE40oUb1np5ffbh+tULwMK2TcrQD"></script><link href="../../assets/css/svcing-index.css" rel="stylesheet" integrity="sha384-yT7nXC/FjMQweoLhKj/86i4t7R7RPkZzyuS3wbokciQqMR3eUoDyZlpfW5NkWGW/"></head>
+  <body class="ww-widget">
+
+    <div id="ww-bp"
+     class="wiwo-app wiwo-borrowing-power-widget ww-bp"
+     ng-class="rootClasses"
+     wiwo-label-parent="bp"
+     responsive
+     resize-watch
+     user-event-delegate
+     slider-mouse-leave
+     collector-trigger
+     collector-before-results
+     collector-results-done="collectorResultsDone()"
+     app-utils-listener
+     rpy-app-listener
+     tooltip-modal-listener
+     tooltip-click-fix
+     wiwo-scroll-to-host
+     dido-load-handler
+     set-data-transfer-trigger>
+
+    <div>
+        <div class="wiwo-spin waiting"
+             ng-if="appWaiting">
+             
+        </div>
+
+        <!-- startup error message -->
+        <div loader-error="{{ loaderError }}"></div>
+    </div>
+
+    <div ui-view class="ui-view-container"
+         ng-class="bpAppModel.sharedModel.wwModeCss"></div>
+
+    <div ng-if="wiwoDebugLoaded" class="wiwo-debug-container">
+        <div class="debug-screen-size"></div>
+        <div debug-panel
+            bp-app-model="bpAppModel"
+            bp-request="bpAppModel.borrowingRequestModel"
+            bp-result="bpAppModel.bpResult"
+            rpy-app-model="appModel"
+        ></div>
+    </div>
+
+</div>
+
+
+    <noscript>
+      <strong>We're sorry but this app doesn't work properly without JavaScript enabled. Please enable it to continue.</strong>
+    </noscript>
+    
+    <div class="vendor-scripts">
+      <script src="https://delivery.widgetworks.com.au/assets/wmcdn/ajax/libs/jquery/3.2.1/jquery.min.js" integrity="sha384-xBuQ/xzmlsLoJpyjoggmTEz8OWUFM0/RC5BsqQBDX2v5cMvDHcMakNTNrHIW2I5f" crossorigin="anonymous"></script>
+
+      <script src="https://delivery.widgetworks.com.au/assets/wmcdn/ajax/libs/angularjs/1.6.10/angular.min.js" integrity="sha384-ia9ODFCnpdVDcKobJOrZQ5bqTOTVKRvNuRSOmlBXUskfb4gjV2qEXLPz5J2YrjDK sha384-qPOF1tj7AIM7jT4ztAVCNrwZqT0B1AAm28N87UHCcmMlVP8Urj1AQpeTHcT0WHBM" crossorigin="anonymous"></script>
+      <script src="https://delivery.widgetworks.com.au/assets/wmcdn/ajax/libs/angularjs/1.6.10/angular-aria.min.js" integrity="sha384-Y6CbnC29x29gOwObQ08uF7Wve0QoxjQZenwEBfqGo5zdhWHjOCSHXJ+7LXZ98eFe" crossorigin="anonymous"></script>
+      <script src="https://delivery.widgetworks.com.au/assets/wmcdn/ajax/libs/angularjs/1.6.10/angular-route.min.js" integrity="sha384-1vT2RThcCWKqriSlUigFg7riF1L4OnAPs2yuZPC2D+iII+x85h37+eeRmn3ybOmS" crossorigin="anonymous"></script>
+      <script src="https://delivery.widgetworks.com.au/assets/wmcdn/ajax/libs/angularjs/1.6.10/angular-sanitize.min.js" integrity="sha384-Pes77d3M2l3sA7ZJ+cQAe4xIkzcmATwMD031B1ip90YfTTHIbxlCTBYGpuxVo1A3" crossorigin="anonymous"></script>
+      <script src="https://delivery.widgetworks.com.au/assets/wmcdn/ajax/libs/angularjs/1.6.10/angular-animate.min.js" integrity="sha384-khIi7Pmg7awDoqwDxGcmjlwLe9nrkdYxNxjZZiobcjmgE+wsSygZMe38E8ytQhS4" crossorigin="anonymous"></script>
+      <script src="https://delivery.widgetworks.com.au/assets/wmcdn/ajax/libs/angularjs/1.6.10/angular-touch.min.js" integrity="sha384-DkgYSTdG6aU2qaHXiruK0Ak7h18T+KtRaDYn/aNyWBjtS9GcXkmsVrwXTBJ2nYJ7" crossorigin="anonymous"></script>
+      <script src="https://delivery.widgetworks.com.au/assets/wmcdn/ajax/libs/angularjs/1.6.10/angular-messages.min.js" integrity="sha384-fztHLK6/6woz1t5Cx6MmlsymmvE0+s9wez3hqsAiptGNUjsu5GlpLp/9Fl0h75Cg" crossorigin="anonymous"></script>
+    </div>
+    
+
+    
+
+
+
+    
+        <script src="../../assets/js/00-raven-analytics.js"></script>
+    
+
+    <!-- built files will be auto injected -->
+  </body>
+</html>
