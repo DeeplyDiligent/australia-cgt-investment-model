@@ -1,3 +1,41 @@
+# ING serviceability calculator results
+
+This document tracks point-in-time results from ING's public Broker serviceability calculator. It is not pre-approval, an offer of credit, or a substitute for ING's full credit assessment.
+
+## Current validated scenario — 16 August 2026
+
+The saved `Ria_and_Deep.bp` case was loaded into the current public calculator (**WidgetWorks 36.2.2, config 118**) and its core arithmetic was independently reproduced.
+
+**Indicative result: PASS** for a **$396,000** 30-year principal-and-interest investor loan on a **$440,000** property.
+
+| Measure | Current result |
+|---|---:|
+| Current product rate after import | 6.49% |
+| ING assessment rate | 9.49% |
+| Assessed proposed repayment | $3,326.89/month |
+| Net surplus before proposed loan | $6,255.99/month |
+| Remaining disposable income | **$2,929.09/month** |
+| Debt-to-income ratio | **3.99×** |
+| Proposed LVR | **90%** |
+| UI “Maximum borrowing capacity” | $744,640 |
+| Internal constrained maximum for this property scenario | **$418,000** |
+| Headroom above the requested loan | **$22,000** |
+
+### Interpretation and cautions
+
+- The UI's **$744,640** is the initial net-surplus/PV capacity, not the amount available for this property scenario. DTI/LVR/product constraints reduce the internal maximum to **$418,000**.
+- The file stored a December 2025 rate of **5.84%**. The live calculator refreshed it to **6.49%**, then applied the 3% serviceability buffer.
+- Declared household living expenses are **$0**, so ING substituted its **$4,852.77/month HEM floor**. The case should be rerun if actual spending is higher.
+- The 90% LVR means lenders mortgage insurance applies and may affect total cost.
+- The calculator includes a **$92.50/month** HELP repayment, but its current policy excludes the **$40,000 HELP balance** from DTI.
+- Eight independent checks covering PMT, PV, DTI, LVR, surplus and constrained headroom all passed.
+
+Detailed inputs, formulas, hashes and reproducibility evidence are in [`../extracted/ing-serviceability/validation/Ria_and_Deep-validation.md`](../extracted/ing-serviceability/validation/Ria_and_Deep-validation.md). The extracted calculator algorithm and policy snapshot are documented in [`../extracted/ing-serviceability/README.md`](../extracted/ing-serviceability/README.md).
+
+## Historical calculator output — earlier scenario
+
+The raw output below records an older, different scenario: a **$520,000** proposed loan on a **$650,000** property, with different income, rent, home-loan and interest-rate assumptions. It produced an indicative **FAIL** and should not be compared directly with the current validated case.
+
 You are at the top of the page
 Application purpose
 
