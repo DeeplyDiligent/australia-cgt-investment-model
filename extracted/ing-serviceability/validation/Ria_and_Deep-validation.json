@@ -1,0 +1,77 @@
+{
+  "validatedAt": "2026-08-16T08:47:16+10:00",
+  "source": {
+    "file": "Ria_and_Deep.bp",
+    "sha256": "6a562418df6855f45b05d5afe1009938048fd3ccb1c7816de9a24d10ebab09f3",
+    "savedWith": "35.9.5/100",
+    "exportedAt": "2025-12-03T08:49:22.134Z"
+  },
+  "execution": {
+    "calculator": "ING Broker serviceability calculator",
+    "widgetVersion": "36.2.2",
+    "configId": "118",
+    "configSha256": "16c064983397f85081e6e5c12277750d5f5994c63582002ababf7f3f249ae977",
+    "bundleSha256": "a6ee659a8d855fcb8d00a0cda26b5a3fe9aa57a45d93e553f3cba0b96c894efa"
+  },
+  "inputs": {
+    "paygIncomeAnnual": {"Ria": 209000, "Deep": 64000},
+    "helpDebt": {"Ria": 0, "Deep": 40000},
+    "postcode": "2762",
+    "dependants": 0,
+    "declaredLivingExpensesMonthly": 0,
+    "existingHomeLoan": {"balance": 751000, "rate": 0.052, "remainingMonths": 348},
+    "creditCardLimits": [15000, 10000],
+    "rentalProperty": {"value": 900000, "rentWeekly": 400, "expensesAnnual": 5000},
+    "proposedLoan": {
+      "propertyValue": 440000,
+      "principal": 396000,
+      "lvr": 0.9,
+      "termMonths": 360,
+      "product": "Mortgage Simplifier Investor",
+      "repaymentType": "PI",
+      "savedRate": 0.0584,
+      "currentRateApplied": 0.0649,
+      "assessmentRateApplied": 0.0949
+    }
+  },
+  "result": {
+    "indicativeResult": "PASS",
+    "netIncomeMonthly": 18136.5,
+    "commitmentsBeforeProposedMonthly": 11880.52,
+    "livingExpenseHemMonthly": 4852.77,
+    "existingLoanAndCardCommitmentsMonthly": 6611.08,
+    "rentalExpenseMonthly": 416.67,
+    "helpRepaymentMonthly": 92.5,
+    "surplusBeforeProposedMonthly": 6255.99,
+    "actualProposedRepaymentMonthly": 2500.39,
+    "sensitisedProposedRepaymentMonthly": 3326.89,
+    "remainingDisposableIncomeMonthly": 2929.09,
+    "displayedServiceabilityCapacity": 744640,
+    "constrainedScenarioMaximum": 418000,
+    "headroomAboveRequestedLoan": 22000,
+    "debtToIncomeRatio": 3.9891082,
+    "totalDebtForDti": 1172000
+  },
+  "independentChecks": {
+    "count": 8,
+    "passed": 8,
+    "checks": [
+      "current-rate repayment PMT",
+      "assessment-rate repayment PMT",
+      "debt-to-income ratio",
+      "serviceable-income subtraction",
+      "remaining-disposable-income subtraction",
+      "serviceability-only capacity PV",
+      "loan-to-value ratio",
+      "constrained maximum headroom"
+    ]
+  },
+  "warnings": [
+    "The saved 5.84% proposed-loan rate was refreshed to the current 6.49% product rate when loaded.",
+    "The displayed $744,640 is the surplus/PV capacity, not the constrained maximum for the current $440,000 property scenario; the internal constrained maximum is $418,000.",
+    "Declared household living expenses are zero, so the result relies entirely on ING's $4,852.77 monthly HEM floor. Actual higher expenses must be entered.",
+    "The requested loan is 90% LVR and the calculator indicates lenders mortgage insurance will apply.",
+    "The $40,000 HELP balance is excluded from DTI by this policy but a $92.50 monthly HELP repayment is included.",
+    "This is an indicative public-calculator result, not pre-approval or an offer of credit."
+  ]
+}
