@@ -1,6 +1,8 @@
 // Pure simulation engine — no DOM dependencies.
 // Importable in both the browser (via <script type="module">) and Node (`npm test`).
 
+import { assessMortgageTransaction } from './lenders/ing/adapter.js';
+
 // ---------- CONSTANTS ----------
 export const START_YEAR = 2026;
 export const END_YEAR = 2049;
@@ -25,6 +27,7 @@ export const INITIAL_STATE = {
 };
 
 export const DEFAULT_GLOBALS = {
+  serviceabilityMode: 'hybrid-ing', // ING 36.2.2/config 118 plus conservative planning overlays
   grossIncome: 200000,          // primary earner pre-tax
   partnerGrossIncome: 67000,    // partner pre-tax (set to 0 for single)
   incomeGrowthPct: 2.5,         // annual wage/income uplift used for future borrowing capacity
@@ -50,10 +53,33 @@ export const DEFAULT_GLOBALS = {
   rentShadingPct: 80,
   livingExpensesAnnual: 64423,  // ING HEM-style living expense floor from the current calculator
   serviceabilityLoanTermYears: 30,
-  includeNegativeGearingInServiceability: false,
-  creditCardLimit: 25000,
+  includeNegativeGearingInServiceability: true, // ING config 118 defaults proposed/existing investment gearing on
+  creditCardLimit: 10000,
   creditCardAssessmentRatePct: 3.8, // monthly repayment % of combined card limits
   hecsAnnual: 1695,
+  primaryHasHelpDebt: false,
+  primaryHelpBalance: 0,
+  primaryHelpRepaymentAnnual: 0,
+  partnerHasHelpDebt: true,
+  partnerHelpBalance: 40000,
+  partnerHelpRepaymentAnnual: 0,
+  householdPostcode: '2762',
+  defaultInvestmentPostcode: '2762',
+  dependants: 0,
+  discretionaryExpensesAnnual: 0,
+  planningDtiCap: 6.0,
+  planningMaxSecurityLvr: 0.80,
+  investmentFundingStrategy: 'redraw', // repay PPOR, then redraw into a separately traced investment split
+  purchaseTiming: 'end-year',
+  enforceOngoingCashBuffer: true,
+  development: {
+    buildCost: 328000,
+    valueAdded: 295200,
+    annualRentAdded: 28600,
+    annualCostsAdded: 5720,
+    improvementGrowthPct: 2.0,
+    minimumWaitYears: 2,
+  },
   serviceabilityBufferAnnual: 0,
   minCashBuffer: 88000,         // cash reserve that cannot be used for new purchases
   dtiCap: 6.0,
@@ -95,8 +121,8 @@ export function fundingParts(totalFunding, investment) {
   return { cashUsed, equityDraw: totalFunding - cashUsed, cashFundingPct: cashPct * 100 };
 }
 
-function deductibleOffsetAmount(globals, ppor, cashUsed) {
-  if (!globals.ppor?.useCashAsOffset) return 0;
+function tracedRedrawAmount(globals, ppor, cashUsed) {
+  if (globals.investmentFundingStrategy !== 'redraw') return 0;
   if ((ppor?.loan || 0) <= 0) return 0;
   return Math.max(0, Math.min(cashUsed || 0, ppor.loan || 0));
 }
@@ -265,6 +291,11 @@ export function annualRentForProperty(property, globals) {
   return property.annualRent ?? ((property.price ?? property.value ?? 0) * ((property.yieldPct ?? globals.propertyYieldPct) / 100));
 }
 
+export function annualPropertyExpenses(property, globals) {
+  const valueBased = (property.value ?? property.price ?? 0) * ((globals.nonInterestCostPct || 0) / 100);
+  return (property.annualExpenses ?? valueBased) + (property.annualExpenseAdditions || 0);
+}
+
 export function growthScheduleSummary(schedule) {
   return normalizeGrowthSchedule(schedule)
     .map((phase, idx) => {
@@ -376,6 +407,43 @@ export function borrowingCapacity(g, existingIps, ppor, prospective = null, year
   return { dtiRoom, servRoom, grossIncome, netIncome, shadedRent, assessedRentalExpenses, netRentalIncome, negGearAddBack, stressedExisting, creditCardCommitment, otherCommitments, hem: g.livingExpensesAnnual };
 }
 
+export function assessScenarioMortgage(g, existingIps, ppor, investment, funding, year = START_YEAR) {
+  const mortgage = {
+    ...investment,
+    baseLoan: funding.baseLoan || 0,
+    equityDraw: funding.equityDraw || 0,
+    price: investment.price || funding.securityValue || 0,
+    completedValue: funding.completedValue || investment.completedValue,
+    existingSecuredBalance: funding.existingSecuredBalance || investment.existingSecuredBalance || 0,
+    interestPct: investment.interestPct ?? g.interestRatePct,
+    yieldPct: investment.yieldPct ?? g.propertyYieldPct,
+  };
+  if (g.serviceabilityMode === 'legacy') {
+    const cap = borrowingCapacity(g, existingIps, ppor, investment.type === 'property' ? mortgage : null, year);
+    const totalNewDebt = mortgage.baseLoan + mortgage.equityDraw;
+    const reasons = [];
+    if (totalNewDebt > cap.dtiRoom) reasons.push('dti');
+    if (totalNewDebt > cap.servRoom) reasons.push('insufficient-surplus');
+    const existingDebt = (ppor?.loan || 0) + existingIps.reduce((sum, property) => sum + (property.loan || 0), 0);
+    return {
+      policyId: 'legacy-approximation',
+      pass: reasons.length === 0,
+      lender: {
+        pass: reasons.length === 0,
+        reasons,
+        dtiCapacity: cap.dtiRoom,
+        nsiCapacity: cap.servRoom,
+        lvrCapacity: Number.POSITIVE_INFINITY,
+        constrainedMaximum: Math.min(cap.dtiRoom, cap.servRoom),
+        dtiIncomeAnnual: cap.grossIncome,
+        ongoingDebt: existingDebt,
+      },
+      planning: { conservativeDtiCap: g.dtiCap, conservativeDtiPass: totalNewDebt <= cap.dtiRoom, securityLvrPass: true, lmiCostIncluded: true, reasons: [] },
+    };
+  }
+  return assessMortgageTransaction({ globals: g, existingIps, ppor, mortgage, year });
+}
+
 // ---------- SIMULATION ----------
 export function simulate(globals, investments, opts = {}) {
   const g = globals;
@@ -386,7 +454,8 @@ export function simulate(globals, investments, opts = {}) {
   let deductiblePporDebtLots = [];
 
   const ips = INITIAL_STATE.investmentProperties.map(p => ({
-    ...p, value: p.price, originalLoan: p.loan, carriedLoss: 0,
+    ...p, value: p.value ?? p.price, organicValue: p.organicValue ?? p.value ?? p.price,
+    improvementValue: p.improvementValue || 0, originalLoan: p.originalLoan ?? p.loan, carriedLoss: p.carriedLoss || 0,
   }));
 
   const byYear = {};
@@ -450,13 +519,40 @@ export function simulate(globals, investments, opts = {}) {
     let ipNetCashflow = 0;
     for (const ip of ips) {
       if (year < ip.year) continue;
-      if (year > ip.year) ip.value *= (1 + propertyGrowthPctForYear(ip, g, year)/100);
+      if (year > ip.year) {
+        if (ip.developed) {
+          ip.organicValue *= (1 + propertyGrowthPctForYear(ip, g, year)/100);
+          ip.improvementValue *= (1 + (ip.improvementGrowthPct ?? g.development?.improvementGrowthPct ?? 2)/100);
+          ip.value = ip.organicValue + ip.improvementValue;
+        } else {
+          ip.value *= (1 + propertyGrowthPctForYear(ip, g, year)/100);
+          ip.organicValue = ip.value;
+        }
+      }
       if (year > ip.year) ip.annualRent = annualRentForProperty(ip, g) * (1 + rentGrowthPctForYear(ip, g, year)/100);
       const rent = annualRentForProperty(ip, g);
-      const interestRate = (ip.interestPct ?? g.interestRatePct)/100;
-      const interest = ip.loan * interestRate;
-      const holding = ip.value * (g.nonInterestCostPct/100);
-      const principal = ip.originalLoan * (g.principalRepayPct/100);
+      let interest = 0;
+      let principal = 0;
+      if (ip.loanFacilities?.length) {
+        for (const facility of ip.loanFacilities) {
+          const facilityRate = (facility.interestPct ?? ip.interestPct ?? g.interestRatePct) / 100;
+          interest += facility.balance * facilityRate;
+          const heldMonths = Math.max(0, year - (facility.startYear ?? ip.year)) * 12;
+          const inInterestOnlyPeriod = facility.repaymentType === 'IO' && heldMonths < (facility.ioMonths || 0);
+          const facilityPrincipal = inInterestOnlyPeriod ? 0 : facility.originalLoan * (g.principalRepayPct/100);
+          principal += Math.min(facility.balance, facilityPrincipal);
+          facility.balance = Math.max(0, facility.balance - facilityPrincipal);
+        }
+        ip.loan = ip.loanFacilities.reduce((sum, facility) => sum + facility.balance, 0);
+      } else {
+        const interestRate = (ip.interestPct ?? g.interestRatePct)/100;
+        interest = ip.loan * interestRate;
+        const heldMonths = Math.max(0, year - ip.year) * 12;
+        const inInterestOnlyPeriod = ip.repaymentType === 'IO' && heldMonths < (ip.ioMonths || 0);
+        principal = Math.min(ip.loan, inInterestOnlyPeriod ? 0 : ip.originalLoan * (g.principalRepayPct/100));
+        ip.loan = Math.max(0, ip.loan - principal);
+      }
+      const holding = annualPropertyExpenses(ip, g);
       const taxable = rent - interest - holding;
       const negGearAllowed = (ip.subtype === 'new') || ip.grandfathered;
       let tax;
@@ -473,7 +569,6 @@ export function simulate(globals, investments, opts = {}) {
       }
       const cashflow = rent - interest - holding - principal - tax;
       ipNetCashflow += cashflow;
-      ip.loan = Math.max(0, ip.loan - principal);
     }
     cash += ipNetCashflow;
 
@@ -491,14 +586,26 @@ export function simulate(globals, investments, opts = {}) {
     const decisionCash = cash;
     const decisionPpor = { value: ppor.value, loan: ppor.loan, deductibleDebt: deductiblePporDebtLots.reduce((sum, lot) => sum + lot.amount, 0) };
     const decisionIps = ips.filter(p=>year>=p.year).map(p => ({
+      id: p.id,
       loan: p.loan,
       value: p.value,
       yieldPct: p.yieldPct,
       annualRent: annualRentForProperty(p, g),
+      annualExpenses: annualPropertyExpenses(p, g),
+      interestPct: p.interestPct,
+      postcode: p.postcode,
+      remainingTermMonths: p.remainingTermMonths,
+      repaymentType: p.repaymentType,
+      ioMonths: p.ioMonths,
+      includeNegativeGearing: p.includeNegativeGearing,
+      loanFacilities: p.loanFacilities?.map(facility => ({ ...facility })),
+      year: p.year,
       subtype: p.subtype,
       owner: p.owner,
       primaryOwnershipPct: ownershipPrimaryPct(p),
       grandfathered: p.grandfathered,
+      developable: p.developable,
+      developed: p.developed,
     }));
 
     // Process scheduled investments
@@ -510,8 +617,7 @@ export function simulate(globals, investments, opts = {}) {
         const minCashBuffer = g.minCashBuffer || 0;
         const { source, cashUsed, equityDraw } = investmentFundingSplit(inv, amt);
         const pporUsable = usablePporEquityForYear(ppor, g, year);
-        const ipUsable = usableIpEquityForYear(ips, year, g);
-        const usableEquity = pporUsable + ipUsable;
+        const usableEquity = pporUsable; // Equity draws are currently modelled only as PPOR-secured top-ups.
         let ok = true;
         if ((cash - cashUsed) < minCashBuffer) {
           const usableNow = Math.max(0, cash - minCashBuffer);
@@ -522,16 +628,15 @@ export function simulate(globals, investments, opts = {}) {
           yearLog.warnings.push(`Equity shortfall for ${inv.name}: need ${fmt(equityDraw)}, usable ${fmt(usableEquity)}`);
           ok = false;
         }
-        const cap = borrowingCapacity(g, ips.filter(p=>year>=p.year), ppor, null, year);
-        if (equityDraw > cap.dtiRoom) {
-          yearLog.warnings.push(`DTI cap breached for ${inv.name}: new debt ${fmt(equityDraw)} > room ${fmt(cap.dtiRoom)}`);
+        const mortgageAssessment = equityDraw > 0
+          ? assessScenarioMortgage(g, ips.filter(p=>year>=p.year), ppor, inv, { baseLoan: 0, equityDraw }, year)
+          : null;
+        if (mortgageAssessment && !mortgageAssessment.pass) {
+          const reasons = [...mortgageAssessment.lender.reasons, ...mortgageAssessment.planning.reasons];
+          yearLog.warnings.push(`Mortgage declined for ${inv.name}: ${reasons.join(', ') || 'policy constraints'}`);
           ok = false;
         }
-        if (equityDraw > cap.servRoom) {
-          yearLog.warnings.push(`Serviceability cap breached for ${inv.name}: new debt ${fmt(equityDraw)} > room ${fmt(cap.servRoom)}`);
-          ok = false;
-        }
-        if (!ok && opts.strict) {
+        if (!ok && opts.allowInfeasible !== true) {
           investmentSteps.push({
             id: inv.id,
             year,
@@ -541,6 +646,7 @@ export function simulate(globals, investments, opts = {}) {
             funding: { cashUsed, equityDraw, totalRequired: amt },
             before,
             after: snapshotForYear(year),
+            mortgageAssessment,
             warnings: yearLog.warnings.slice(warningStart),
             skipped: true,
           });
@@ -549,7 +655,7 @@ export function simulate(globals, investments, opts = {}) {
 
         cash -= cashUsed;
         ppor.loan += equityDraw;
-        deductiblePporDebtLots = addDeductibleDebtLot(deductiblePporDebtLots, equityDraw + deductibleOffsetAmount(g, ppor, cashUsed), inv, g);
+        deductiblePporDebtLots = addDeductibleDebtLot(deductiblePporDebtLots, equityDraw + tracedRedrawAmount(g, ppor, cashUsed), inv, g);
         deductiblePporDebtLots = scaleDeductibleDebtLots(deductiblePporDebtLots, ppor.loan);
         stockBalance += amt;
         yearLog.events.push(`Buy stocks ${fmt(amt)} (${source}${cashUsed && equityDraw ? `: ${fmt(cashUsed)} cash, ${fmt(equityDraw)} equity` : ''})`);
@@ -562,24 +668,136 @@ export function simulate(globals, investments, opts = {}) {
           funding: { cashUsed, equityDraw, totalRequired: amt },
           before,
           after: snapshotForYear(year),
+          mortgageAssessment,
           warnings: yearLog.warnings.slice(warningStart),
           skipped: false,
         });
+      } else if (inv.type === 'development') {
+        const target = ips.find(property => property.id === inv.targetId && year >= property.year);
+        const minimumWaitYears = inv.minimumWaitYears ?? g.development?.minimumWaitYears ?? 2;
+        const buildCost = inv.buildCost ?? g.development?.buildCost ?? 328000;
+        const valueAdded = inv.valueAdded ?? g.development?.valueAdded ?? 295200;
+        const annualRentAdded = inv.annualRentAdded ?? g.development?.annualRentAdded ?? 28600;
+        const annualCostsAdded = inv.annualCostsAdded ?? g.development?.annualCostsAdded ?? 5720;
+        const { cashUsed, equityDraw: developmentLoan } = investmentFundingSplit(inv, buildCost);
+        let ok = true;
+        let mortgageAssessment = null;
+        if (!target || !target.developable || target.developed || year - target.year < minimumWaitYears) {
+          yearLog.warnings.push(`Development unavailable for ${inv.name}: eligible land-rich property and wait period required`);
+          ok = false;
+        }
+        if ((cash - cashUsed) < (g.minCashBuffer || 0)) {
+          yearLog.warnings.push(`Cash shortfall: need ${fmt(cashUsed)} for ${inv.name}, usable ${fmt(Math.max(0, cash - (g.minCashBuffer || 0)))} after buffer ${fmt(g.minCashBuffer || 0)}`);
+          ok = false;
+        }
+        if (target) {
+          const completedValue = target.value + valueAdded;
+          const development = {
+            ...inv,
+            kind: 'development',
+            price: completedValue,
+            completedValue,
+            existingSecuredBalance: target.loan,
+            valueAdded,
+            annualRentAdded,
+            annualCostsAdded,
+            interestPct: inv.interestPct ?? target.interestPct ?? g.interestRatePct,
+            owner: target.owner,
+            primaryOwnershipPct: target.primaryOwnershipPct,
+            lmiWaived: true,
+          };
+          mortgageAssessment = developmentLoan > 0
+            ? assessScenarioMortgage(g, ips.filter(p=>year>=p.year), ppor, development, {
+                baseLoan: developmentLoan,
+                equityDraw: 0,
+                securityValue: completedValue,
+                completedValue,
+                existingSecuredBalance: target.loan,
+              }, year)
+            : null;
+          if (mortgageAssessment && !mortgageAssessment.pass) {
+            const reasons = [...mortgageAssessment.lender.reasons, ...mortgageAssessment.planning.reasons];
+            yearLog.warnings.push(`Mortgage declined for ${inv.name}: ${reasons.join(', ') || 'policy constraints'}`);
+            ok = false;
+          }
+        }
+        if (!ok && opts.allowInfeasible !== true) {
+          investmentSteps.push({
+            id: inv.id, year, type: inv.type, name: inv.name,
+            investment: { targetId: inv.targetId, buildCost, valueAdded, annualRentAdded },
+            funding: { cashUsed, developmentLoan, totalRequired: buildCost },
+            before, after: snapshotForYear(year), mortgageAssessment,
+            warnings: yearLog.warnings.slice(warningStart), skipped: true,
+          });
+          continue;
+        }
+        cash -= cashUsed;
+        deductiblePporDebtLots = addDeductibleDebtLot(
+          deductiblePporDebtLots,
+          tracedRedrawAmount(g, ppor, cashUsed),
+          target || inv,
+          g,
+        );
+        deductiblePporDebtLots = scaleDeductibleDebtLots(deductiblePporDebtLots, ppor.loan);
+        if (target) {
+          const priorValue = target.value;
+          target.organicValue = target.organicValue ?? priorValue;
+          target.loan += developmentLoan;
+          target.originalLoan += developmentLoan;
+          if (!target.loanFacilities?.length) {
+            target.loanFacilities = [{
+              id: `${target.id}-original`, balance: target.loan - developmentLoan,
+              originalLoan: target.originalLoan - developmentLoan,
+              interestPct: target.interestPct ?? g.interestRatePct,
+              remainingTermMonths: target.remainingTermMonths ?? 360,
+              repaymentType: target.repaymentType || 'PI', ioMonths: target.ioMonths || 0,
+              startYear: target.year,
+            }];
+          }
+          if (developmentLoan > 0) target.loanFacilities.push({
+            id: `${inv.id}-facility`, balance: developmentLoan, originalLoan: developmentLoan,
+            interestPct: inv.interestPct ?? target.interestPct ?? g.interestRatePct,
+            remainingTermMonths: Math.max(1, Math.round((inv.loanTermYears || g.serviceabilityLoanTermYears || 30) * 12)),
+            repaymentType: inv.repaymentType || 'PI', ioMonths: inv.ioMonths || 0,
+            startYear: year,
+          });
+          target.improvementValue = (target.improvementValue || 0) + valueAdded;
+          target.improvementGrowthPct = inv.improvementGrowthPct ?? g.development?.improvementGrowthPct ?? 2;
+          target.value = target.organicValue + target.improvementValue;
+          target.annualRent = annualRentForProperty(target, g) + annualRentAdded;
+          target.annualExpenseAdditions = (target.annualExpenseAdditions || 0) + annualCostsAdded;
+          target.developed = true;
+          target.developmentYear = year;
+        }
+        yearLog.events.push(`Build second dwelling on ${target?.name || inv.targetId}: cost ${fmt(buildCost)}, value added ${fmt(valueAdded)}, rent added ${fmt(annualRentAdded)}/yr`);
+        investmentSteps.push({
+          id: inv.id, year, type: inv.type, name: inv.name,
+          investment: { targetId: inv.targetId, buildCost, valueAdded, annualRentAdded },
+          funding: { cashUsed, developmentLoan, totalRequired: buildCost },
+          before, after: snapshotForYear(year), mortgageAssessment,
+          warnings: yearLog.warnings.slice(warningStart), skipped: false,
+        });
       } else if (inv.type === 'property') {
         const deposit = inv.price * (inv.depositPct/100);
-        const upfront = inv.price * (g.stampDutyPct/100);
+        const upfront = inv.price * (g.stampDutyPct/100) + (inv.additionalPurchaseCosts || 0) + (inv.lmiAmount || 0);
         const baseLoan = inv.price - deposit;
         const depositAndCosts = deposit + upfront;
         const depositSource = inv.depositSource || 'cash';
 
         const pporUsable = usablePporEquityForYear(ppor, g, year);
-        const ipUsable = usableIpEquityForYear(ips, year, g);
-        const usableEquity = pporUsable + ipUsable;
+        const usableEquity = pporUsable; // Equity draws are currently modelled only as PPOR-secured top-ups.
 
         const { cashUsed, equityDraw } = investmentFundingSplit(inv, depositAndCosts);
         const totalNewDebt = baseLoan + equityDraw;
 
-        const cap = borrowingCapacity(g, ips.filter(p=>year>=p.year), ppor, inv, year);
+        const mortgageAssessment = assessScenarioMortgage(
+          g,
+          ips.filter(p=>year>=p.year),
+          ppor,
+          inv,
+          { baseLoan, equityDraw },
+          year,
+        );
         let ok = true;
         const minCashBuffer = g.minCashBuffer || 0;
         if ((cash - cashUsed) < minCashBuffer) {
@@ -589,13 +807,12 @@ export function simulate(globals, investments, opts = {}) {
         if (equityDraw > usableEquity) {
           yearLog.warnings.push(`Equity shortfall for ${inv.name}: need ${fmt(equityDraw)}, usable ${fmt(usableEquity)}`); ok = false;
         }
-        if (totalNewDebt > cap.dtiRoom) {
-          yearLog.warnings.push(`DTI cap breached for ${inv.name}: new debt ${fmt(totalNewDebt)} > room ${fmt(cap.dtiRoom)}`); ok = false;
+        if (!mortgageAssessment.pass) {
+          const reasons = [...mortgageAssessment.lender.reasons, ...mortgageAssessment.planning.reasons];
+          yearLog.warnings.push(`Mortgage declined for ${inv.name}: ${reasons.join(', ') || 'policy constraints'}`);
+          ok = false;
         }
-        if (totalNewDebt > cap.servRoom) {
-          yearLog.warnings.push(`Serviceability cap breached for ${inv.name}: new debt ${fmt(totalNewDebt)} > room ${fmt(cap.servRoom)}`); ok = false;
-        }
-        if (!ok && opts.strict) {
+        if (!ok && opts.allowInfeasible !== true) {
           investmentSteps.push({
             id: inv.id,
             year,
@@ -606,6 +823,7 @@ export function simulate(globals, investments, opts = {}) {
             funding: { deposit, upfront, baseLoan, cashUsed, equityDraw, totalRequired: depositAndCosts, totalNewDebt },
             before,
             after: snapshotForYear(year),
+            mortgageAssessment,
             warnings: yearLog.warnings.slice(warningStart),
             skipped: true,
           });
@@ -614,16 +832,30 @@ export function simulate(globals, investments, opts = {}) {
 
         cash -= cashUsed;
         ppor.loan += equityDraw;
-        deductiblePporDebtLots = addDeductibleDebtLot(deductiblePporDebtLots, equityDraw + deductibleOffsetAmount(g, ppor, cashUsed), inv, g);
+        deductiblePporDebtLots = addDeductibleDebtLot(deductiblePporDebtLots, equityDraw + tracedRedrawAmount(g, ppor, cashUsed), inv, g);
         deductiblePporDebtLots = scaleDeductibleDebtLots(deductiblePporDebtLots, ppor.loan);
         ips.push({
-          id: inv.id, name: inv.name, year, price: inv.price, value: inv.price,
+          id: inv.id, name: inv.name, year, price: inv.price, value: inv.price, organicValue: inv.price, improvementValue: 0,
           loan: baseLoan, originalLoan: baseLoan,
+          loanFacilities: baseLoan > 0 ? [{
+            id: `${inv.id}-property`, balance: baseLoan, originalLoan: baseLoan,
+            interestPct: inv.interestPct ?? g.interestRatePct,
+            remainingTermMonths: Math.max(1, Math.round((inv.loanTermYears || g.serviceabilityLoanTermYears || 30) * 12)),
+            repaymentType: inv.repaymentType || 'PI', ioMonths: inv.ioMonths || 0,
+            startYear: year,
+          }] : [],
           yieldPct: inv.yieldPct, annualRent: annualRentForProperty(inv, g), rentGrowthPct: inv.rentGrowthPct,
+          annualExpenses: inv.annualExpenses,
+          annualExpenseAdditions: 0,
           rentGrowthSchedule: rentGrowthSchedule(inv, g), growthPct: inv.growthPct,
           growthMode: inv.growthMode || (inv.growthSchedule?.length ? 'phased' : (inv.growthPct != null ? 'fixed' : 'auto')),
           growthSchedule: propertyGrowthSchedule(inv, g),
           interestPct: inv.interestPct ?? g.interestRatePct,
+          postcode: inv.postcode || g.defaultInvestmentPostcode || g.householdPostcode,
+          remainingTermMonths: Math.max(1, Math.round((inv.loanTermYears || g.serviceabilityLoanTermYears || 30) * 12)),
+          repaymentType: inv.repaymentType || 'PI',
+          ioMonths: inv.ioMonths || 0,
+          includeNegativeGearing: inv.includeNegativeGearing ?? g.includeNegativeGearingInServiceability ?? true,
           subtype: inv.subtype || 'established',
           owner: inv.owner || 'primary',
           primaryOwnershipPct: ownershipPrimaryPct(inv),
@@ -632,6 +864,8 @@ export function simulate(globals, investments, opts = {}) {
           depositSource,
           cashUsed,
           equityDraw,
+          developable: !!inv.developable,
+          developed: false,
         });
         yearLog.events.push(`Buy property ${inv.name} ${fmt(inv.price)} (loan ${fmt(baseLoan)}${cashUsed?`, cash ${fmt(cashUsed)}`:''}${equityDraw?`, equity draw ${fmt(equityDraw)}`:''})`);
         investmentSteps.push({
@@ -644,6 +878,7 @@ export function simulate(globals, investments, opts = {}) {
           funding: { deposit, upfront, baseLoan, cashUsed, equityDraw, totalRequired: depositAndCosts, totalNewDebt },
           before,
           after: snapshotForYear(year),
+          mortgageAssessment,
           warnings: yearLog.warnings.slice(warningStart),
           skipped: false,
         });
@@ -653,6 +888,9 @@ export function simulate(globals, investments, opts = {}) {
     if (cash < 0) {
       yearLog.warnings.push(`Cash negative: ${fmt(cash)}`);
       totalInvestedShortfall += -cash;
+    }
+    if (g.enforceOngoingCashBuffer !== false && cash >= 0 && cash < (g.minCashBuffer || 0)) {
+      yearLog.warnings.push(`Cash reserve breached: ${fmt(cash)} < protected buffer ${fmt(g.minCashBuffer || 0)}`);
     }
 
     const totalIpValue = ips.filter(p=>year>=p.year).reduce((s,p)=>s+p.value,0);

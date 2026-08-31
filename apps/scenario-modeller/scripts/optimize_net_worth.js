@@ -1,93 +1,114 @@
 import { DEFAULT_GLOBALS, END_YEAR, START_YEAR, simulate, allWarnings } from '../engine.js';
 import { appendFileSync, writeFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 
-const BAD_WARNING = /Cash shortfall|Equity shortfall|DTI cap breached|Serviceability cap breached|Cash negative/;
+const BAD_WARNING = /Cash shortfall|Equity shortfall|Mortgage declined|Cash negative|Cash reserve breached/;
+const OWNER_PRESETS = [50, 100, 0];
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const out = {
-    maxBuys: END_YEAR - START_YEAR + 1,
-    beamWidth: 250,
-    candidateLimit: null,
+    maxBuys: 6,
+    beamWidth: 120,
+    candidateLimit: 2400,
+    actionsPerState: 1500,
     maxEvaluations: null,
+    timeLimitMinutes: 25,
+    exact: false,
     minPrice: 500000,
-    maxPrice: 3000000,
-    stepPrice: 50000,
-    minStockAmount: 10000,
-    maxStockAmount: 500000,
-    stockStep: 10000,
-    assetTypes: 'property,stock',
+    maxPrice: 1600000,
+    stepPrice: 100000,
+    minStockAmount: 25000,
+    maxStockAmount: 300000,
+    stockStep: 25000,
+    assetTypes: 'property,stock,development',
     fundingStepPct: 25,
-    onePerYear: false,
+    onePerYear: true,
     startYear: START_YEAR,
     endYear: END_YEAR,
     subtype: 'any',
     depositSource: 'any',
+    depositPcts: '20,25,30',
+    ownershipPcts: '50,100,0',
+    propertyProfiles: 'balanced,land,yield',
+    developmentWaitYears: '2,4,6',
     minCashBuffer: 88000,
     bestJson: null,
     bestJsonl: null,
     debug: false,
   };
 
+  const valueKeys = {
+    '--max-buys': 'maxBuys', '--beam': 'beamWidth', '--candidate-limit': 'candidateLimit',
+    '--max-evaluations': 'maxEvaluations', '--time-limit-minutes': 'timeLimitMinutes',
+    '--actions-per-state': 'actionsPerState',
+    '--min-price': 'minPrice', '--max-price': 'maxPrice', '--step-price': 'stepPrice',
+    '--min-stock-amount': 'minStockAmount', '--max-stock-amount': 'maxStockAmount', '--stock-step': 'stockStep',
+    '--asset-types': 'assetTypes', '--funding-step-pct': 'fundingStepPct', '--start-year': 'startYear',
+    '--end-year': 'endYear', '--subtype': 'subtype', '--deposit-source': 'depositSource',
+    '--deposit-pcts': 'depositPcts', '--ownership-pcts': 'ownershipPcts',
+    '--property-profiles': 'propertyProfiles', '--development-wait-years': 'developmentWaitYears',
+    '--min-cash-buffer': 'minCashBuffer', '--best-json': 'bestJson', '--best-jsonl': 'bestJsonl',
+  };
+  const numericKeys = new Set(['maxBuys','beamWidth','candidateLimit','actionsPerState','maxEvaluations','timeLimitMinutes','minPrice','maxPrice','stepPrice','minStockAmount','maxStockAmount','stockStep','fundingStepPct','startYear','endYear','minCashBuffer']);
   for (let i = 0; i < argv.length; i++) {
-    const k = argv[i];
-    const v = argv[i + 1];
-    if (k === '--max-buys') out.maxBuys = Number(v);
-    if (k === '--beam') out.beamWidth = Number(v);
-    if (k === '--candidate-limit') out.candidateLimit = Number(v);
-    if (k === '--max-evaluations') out.maxEvaluations = Number(v);
-    if (k === '--min-price') out.minPrice = Number(v);
-    if (k === '--max-price') out.maxPrice = Number(v);
-    if (k === '--step-price') out.stepPrice = Number(v);
-    if (k === '--min-stock-amount') out.minStockAmount = Number(v);
-    if (k === '--max-stock-amount') out.maxStockAmount = Number(v);
-    if (k === '--stock-step') out.stockStep = Number(v);
-    if (k === '--asset-types') out.assetTypes = v;
-    if (k === '--funding-step-pct') out.fundingStepPct = Number(v);
-    if (k === '--one-per-year') out.onePerYear = true;
-    if (k === '--allow-same-year') out.onePerYear = false;
-    if (k === '--start-year') out.startYear = Number(v);
-    if (k === '--end-year') out.endYear = Number(v);
-    if (k === '--subtype') out.subtype = v;
-    if (k === '--deposit-source') out.depositSource = v;
-    if (k === '--min-cash-buffer') out.minCashBuffer = Number(v);
-    if (k === '--best-json') out.bestJson = v;
-    if (k === '--best-jsonl') out.bestJsonl = v;
-    if (k === '--debug') out.debug = true;
+    const arg = argv[i];
+    if (arg === '--one-per-year') out.onePerYear = true;
+    else if (arg === '--allow-same-year') out.onePerYear = false;
+    else if (arg === '--exact') out.exact = true;
+    else if (arg === '--debug') out.debug = true;
+    else if (valueKeys[arg]) {
+      const key = valueKeys[arg];
+      if (i + 1 >= argv.length) throw new Error(`${arg} requires a value`);
+      out[key] = numericKeys.has(key) ? Number(argv[++i]) : argv[++i];
+    } else throw new Error(`Unknown argument: ${arg}`);
   }
-
+  validateConfig(out);
   return out;
 }
 
-function buildPrices(min, max, step) {
-  const prices = [];
-  for (let p = min; p <= max; p += step) prices.push(p);
-  return prices;
+function csvNumbers(text, label) {
+  const values = String(text).split(',').map(value => Number(value.trim())).filter(Number.isFinite);
+  if (!values.length) throw new Error(`${label} must contain at least one finite number`);
+  return [...new Set(values)];
 }
 
-function buildAmounts(min, max, step) {
-  const amounts = [];
-  for (let amount = min; amount <= max; amount += step) amounts.push(amount);
-  return amounts;
+function csvStrings(text) {
+  return [...new Set(String(text).split(',').map(value => value.trim()).filter(Boolean))];
 }
 
-function buildYears(start, end) {
-  const years = [];
-  for (let y = start; y <= end; y++) years.push(y);
-  return years;
+export function validateConfig(cfg) {
+  for (const key of ['maxBuys','beamWidth','candidateLimit','actionsPerState','timeLimitMinutes','minPrice','maxPrice','stepPrice','minStockAmount','maxStockAmount','stockStep','fundingStepPct','startYear','endYear','minCashBuffer']) {
+    if (!Number.isFinite(cfg[key])) throw new Error(`${key} must be finite`);
+  }
+  if (cfg.maxEvaluations != null && (!Number.isFinite(cfg.maxEvaluations) || cfg.maxEvaluations <= 0)) throw new Error('maxEvaluations must be positive');
+  if (cfg.maxBuys < 0 || cfg.beamWidth <= 0 || cfg.candidateLimit <= 0 || cfg.actionsPerState <= 0 || cfg.timeLimitMinutes <= 0) throw new Error('search limits must be positive');
+  if (cfg.stepPrice <= 0 || cfg.stockStep <= 0 || cfg.fundingStepPct <= 0) throw new Error('grid steps must be positive');
+  if (cfg.minPrice > cfg.maxPrice || cfg.minStockAmount > cfg.maxStockAmount || cfg.startYear > cfg.endYear) throw new Error('minimum cannot exceed maximum');
+  if (cfg.startYear < START_YEAR || cfg.endYear > END_YEAR) throw new Error(`years must be inside ${START_YEAR}-${END_YEAR}`);
+  const assets = csvStrings(cfg.assetTypes);
+  if (!assets.length || assets.some(type => !['property','stock','development'].includes(type))) throw new Error('assetTypes may contain property, stock, development');
+  const depositPcts = csvNumbers(cfg.depositPcts, 'depositPcts');
+  if (depositPcts.some(value => value < 5 || value > 100)) throw new Error('depositPcts must be between 5 and 100');
+  const ownershipPcts = csvNumbers(cfg.ownershipPcts, 'ownershipPcts');
+  if (ownershipPcts.some(value => value < 0 || value > 100)) throw new Error('ownershipPcts must be between 0 and 100');
+  const waits = csvNumbers(cfg.developmentWaitYears, 'developmentWaitYears');
+  if (waits.some(value => value < 1)) throw new Error('development wait years must be positive');
+  return cfg;
 }
 
-function expandChoices(value, options) {
-  return value === 'any' ? options : [value];
-}
-
-function buildFundingPcts(depositSource, stepPct) {
-  if (depositSource === 'cash') return [100];
-  if (depositSource === 'equity') return [0];
-  const step = Math.max(1, Number(stepPct) || 25);
+function range(min, max, step) {
   const values = [];
-  for (let pct = 0; pct <= 100; pct += step) values.push(Math.min(100, pct));
+  for (let value = min; value <= max + 1e-9; value += step) values.push(Math.round(value * 1e6) / 1e6);
+  return values;
+}
+
+function fundingPcts(cfg) {
+  if (cfg.depositSource === 'cash') return [100];
+  if (cfg.depositSource === 'equity') return [0];
+  if (cfg.depositSource !== 'any') throw new Error('depositSource must be cash, equity, or any');
+  const values = range(0, 100, cfg.fundingStepPct);
   if (!values.includes(100)) values.push(100);
-  return [...new Set(values)].sort((a, b) => a - b);
+  return values;
 }
 
 function sourceFromCashPct(cashFundingPct) {
@@ -96,322 +117,376 @@ function sourceFromCashPct(cashFundingPct) {
   return 'mixed';
 }
 
-function base64UrlEncode(text) {
-  return Buffer.from(text, 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+function ownerFromPct(primaryOwnershipPct) {
+  if (primaryOwnershipPct === 0) return 'partner';
+  if (primaryOwnershipPct === 50) return 'joint';
+  if (primaryOwnershipPct === 100) return 'primary';
+  return 'custom';
 }
 
-function evaluatePlan(globals, plan) {
-  const sim = simulate(globals, plan);
-  const warnings = allWarnings(sim).filter((w) => BAD_WARNING.test(w.warning));
-  const finalRow = sim.yearRows[sim.yearRows.length - 1];
+function propertyProfile(id, globals) {
+  if (id === 'balanced') return { id, yieldPct: globals.propertyYieldPct, interestPct: globals.interestRatePct, growthMode: 'auto', developable: false };
+  if (id === 'land') return { id, yieldPct: Math.max(0, globals.propertyYieldPct - 0.5), interestPct: globals.interestRatePct + 0.1, growthMode: 'auto', developable: true };
+  if (id === 'yield') return { id, yieldPct: globals.propertyYieldPct + 1.0, interestPct: globals.interestRatePct + 0.2, growthMode: 'fixed', growthPct: Math.max(0, globals.propertyGrowthPct - 0.75), developable: false };
+  throw new Error(`Unknown property profile: ${id}`);
+}
+
+function makeProperty(index, year, price, globals, subtype, cashFundingPct, depositPct, primaryOwnershipPct, profileId) {
+  const profile = propertyProfile(profileId, globals);
   return {
-    feasible: warnings.length === 0,
-    warnings,
+    id: `opt-${index}`, type: 'property', subtype,
+    depositSource: sourceFromCashPct(cashFundingPct), cashFundingPct,
+    name: `OPT ${profileId} ${year} @ ${price.toLocaleString()}`,
+    year, price, depositPct, yieldPct: profile.yieldPct,
+    growthMode: profile.growthMode, growthPct: profile.growthPct,
+    interestPct: profile.interestPct,
+    postcode: globals.defaultInvestmentPostcode || globals.householdPostcode,
+    owner: ownerFromPct(primaryOwnershipPct), primaryOwnershipPct,
+    developable: profile.developable, profileId,
+  };
+}
+
+function makeStock(index, year, amount, cashFundingPct, primaryOwnershipPct) {
+  return {
+    id: `opt-${index}`, type: 'stock', name: `OPT stock ${year} @ ${amount.toLocaleString()}`,
+    year, amount, depositSource: sourceFromCashPct(cashFundingPct), cashFundingPct,
+    owner: ownerFromPct(primaryOwnershipPct), primaryOwnershipPct,
+  };
+}
+
+function makeDevelopment(index, year, target, cashFundingPct, waitYears, globals) {
+  return {
+    id: `opt-${index}`, type: 'development', targetId: target.id,
+    name: `Second dwelling on ${target.name}`,
+    year, cashFundingPct, depositSource: sourceFromCashPct(cashFundingPct),
+    minimumWaitYears: waitYears,
+    buildCost: globals.development.buildCost,
+    valueAdded: globals.development.valueAdded,
+    annualRentAdded: globals.development.annualRentAdded,
+    annualCostsAdded: globals.development.annualCostsAdded,
+    improvementGrowthPct: globals.development.improvementGrowthPct,
+    interestPct: globals.interestRatePct,
+  };
+}
+
+function publicAction(action) {
+  const common = { type: action.type, year: action.year, depositSource: action.depositSource, cashFundingPct: action.cashFundingPct };
+  if (action.type === 'stock') return { ...common, amount: action.amount, owner: action.owner, primaryOwnershipPct: action.primaryOwnershipPct };
+  if (action.type === 'development') return { ...common, targetId: action.targetId, buildCost: action.buildCost, valueAdded: action.valueAdded, annualRentAdded: action.annualRentAdded, minimumWaitYears: action.minimumWaitYears };
+  return { ...common, price: action.price, subtype: action.subtype, depositPct: action.depositPct, yieldPct: action.yieldPct, interestPct: action.interestPct, owner: action.owner, primaryOwnershipPct: action.primaryOwnershipPct, profileId: action.profileId, developable: action.developable };
+}
+
+function actionKey(action) {
+  return JSON.stringify(publicAction(action));
+}
+
+function normalizedPlan(plan) {
+  return plan.map(publicAction).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+}
+
+function planSignature(plan) {
+  return JSON.stringify(plan.map(publicAction));
+}
+
+function stateFingerprint(plan, sim) {
+  const rows = sim.yearRows.map(row => [row.year, row.cash, row.stocks, row.pporLoan, row.ipValue, row.ipLoan, row.ipCount, row.pporDeductibleDebt, row.pporDeductibleTaxBenefit]);
+  const structures = plan.filter(action => action.type !== 'stock').map(publicAction).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
+  const ownershipLots = [...new Set(plan.map(action => `${action.type}:${action.primaryOwnershipPct ?? 'inherit'}`))].sort();
+  return JSON.stringify([rows, structures, ownershipLots]);
+}
+
+export function evaluatePlan(globals, plan) {
+  const sim = simulate(globals, plan);
+  const warnings = allWarnings(sim).filter(item => BAD_WARNING.test(item.warning));
+  const steps = sim.yearRows.flatMap(row => row.investmentSteps || []);
+  const skippedInvestments = steps.filter(step => step.skipped);
+  const finalRow = sim.yearRows.at(-1);
+  const minimumCash = Math.min(...sim.yearRows.map(row => row.cash));
+  const lenderHeadroom = steps.reduce((minimum, step) => {
+    const lender = step.mortgageAssessment?.lender;
+    if (!lender || lender.constrainedMaximum == null) return minimum;
+    const requested = lender.proposedDebt || 0;
+    return Math.min(minimum, lender.constrainedMaximum - requested);
+  }, Number.POSITIVE_INFINITY);
+  return {
+    feasible: warnings.length === 0 && skippedInvestments.length === 0,
+    warnings, skippedInvestments, sim,
     finalNetWorth: finalRow.netWorth,
     finalDebt: finalRow.totalDebt,
     finalCash: finalRow.cash,
     finalIpCount: finalRow.ipCount,
+    minimumCash,
+    lenderHeadroom: Number.isFinite(lenderHeadroom) ? lenderHeadroom : 1e12,
+    stateKey: stateFingerprint(plan, sim),
   };
 }
 
-function makeInvestment(index, year, price, globals, subtype, cashFundingPct) {
-  return {
-    id: `opt-${index}`,
-    type: 'property',
-    subtype,
-    depositSource: sourceFromCashPct(cashFundingPct),
-    cashFundingPct,
-    name: `OPT ${year} @ ${price.toLocaleString()}`,
-    year,
-    price,
-    depositPct: globals.depositPct,
-    yieldPct: globals.propertyYieldPct,
-    growthMode: 'auto',
-    interestPct: globals.interestRatePct,
-    owner: 'primary',
-    primaryOwnershipPct: 100,
-  };
+function candidateFrom(plan, result, lastYear, lastActionKey) {
+  return { plan, lastYear, lastActionKey, finalNetWorth: result.finalNetWorth, finalDebt: result.finalDebt, finalCash: result.finalCash, finalIpCount: result.finalIpCount, minimumCash: result.minimumCash, lenderHeadroom: result.lenderHeadroom, stateKey: `${result.stateKey}|next:${lastYear}` };
 }
 
-function makeStockInvestment(index, year, amount, cashFundingPct) {
-  return {
-    id: `opt-${index}`,
-    type: 'stock',
-    name: `OPT stock ${year} @ ${amount.toLocaleString()}`,
-    year,
-    amount,
-    depositSource: sourceFromCashPct(cashFundingPct),
-    cashFundingPct,
-    owner: 'primary',
-    primaryOwnershipPct: 100,
-  };
+function candidateBetter(a, b) {
+  if (!b) return true;
+  if (a.finalNetWorth !== b.finalNetWorth) return a.finalNetWorth > b.finalNetWorth;
+  if (a.minimumCash !== b.minimumCash) return a.minimumCash > b.minimumCash;
+  if (a.finalDebt !== b.finalDebt) return a.finalDebt < b.finalDebt;
+  return planSignature(a.plan) < planSignature(b.plan);
 }
 
-function signature(plan) {
-  return plan.map((p) => p.type === 'stock'
-    ? `${p.year}-stock-${p.amount}-${p.cashFundingPct}`
-    : `${p.year}-${p.price}-${p.subtype}-${p.cashFundingPct}`
-  ).join('|');
+function cohortKey(candidate) {
+  const propertyCount = candidate.plan.filter(action => action.type === 'property').length;
+  const developmentCount = candidate.plan.filter(action => action.type === 'development').length;
+  return `${candidate.plan.length}|${candidate.lastYear}|${propertyCount}|${developmentCount}`;
 }
 
-function debugLog(cfg, message) {
-  if (!cfg.debug) return;
-  console.error(message);
+function resourceCell(candidate) {
+  return `${cohortKey(candidate)}|${Math.round(candidate.finalCash/25000)}|${Math.round(candidate.finalDebt/50000)}|${Math.round(candidate.minimumCash/25000)}|${Math.round(candidate.lenderHeadroom/50000)}`;
 }
 
-function publicPlan(plan) {
-  return plan.map((p) => p.type === 'stock'
-    ? { type: p.type, year: p.year, amount: p.amount, depositSource: p.depositSource, cashFundingPct: p.cashFundingPct }
-    : { type: p.type, year: p.year, price: p.price, subtype: p.subtype, depositSource: p.depositSource, cashFundingPct: p.cashFundingPct }
-  );
-}
-
-function bestSummary(best) {
-  return {
-    additionalInvestments: best.plan.length,
-    finalNetWorth: Math.round(best.finalNetWorth),
-    finalDebt: Math.round(best.finalDebt),
-    finalCash: Math.round(best.finalCash),
-    finalIpCount: best.finalIpCount,
-    plan: publicPlan(best.plan),
-  };
-}
-
-function scenarioPayload(globals, plan) {
-  return { globals, investments: plan, tab: 'borrow' };
-}
-
-function scenarioUrl(globals, plan) {
-  const scenario = scenarioPayload(globals, plan);
-  return `http://localhost:8765/scenario_modeller.html?v=4&scenario=${base64UrlEncode(JSON.stringify(scenario))}`;
-}
-
-function writeBestProgress(cfg, payload) {
-  if (!cfg.bestJson) return;
-  writeFileSync(cfg.bestJson, JSON.stringify(payload, null, 2));
-}
-
-function resetBestJsonl(cfg) {
-  if (!cfg.bestJsonl) return;
-  writeFileSync(cfg.bestJsonl, '');
-}
-
-function appendBestJsonl(cfg, payload) {
-  if (!cfg.bestJsonl) return;
-  appendFileSync(cfg.bestJsonl, `${JSON.stringify(payload)}\n`);
-}
-
-function trimCandidates(candidates, limit) {
-  if (candidates.length <= limit) return candidates;
-  candidates.sort((a, b) => b.finalNetWorth - a.finalNetWorth);
-  candidates.length = limit;
-  return candidates;
-}
-
-function optimise(globals, cfg) {
-  const years = buildYears(cfg.startYear, cfg.endYear);
-  const prices = buildPrices(cfg.minPrice, cfg.maxPrice, cfg.stepPrice);
-  const stockAmounts = buildAmounts(cfg.minStockAmount, cfg.maxStockAmount, cfg.stockStep);
-  const assetTypes = cfg.assetTypes.split(',').map((x) => x.trim()).filter(Boolean);
-  const subtypes = expandChoices(cfg.subtype, ['new', 'established']);
-  const fundingPcts = buildFundingPcts(cfg.depositSource, cfg.fundingStepPct);
-  const candidateLimit = cfg.candidateLimit || Math.max(cfg.beamWidth * 12, cfg.beamWidth + 1);
-  const emptyResult = evaluatePlan(globals, []);
-
-  let states = [{ plan: [], lastYear: cfg.startYear }];
-  let best = {
-    plan: [],
-    finalNetWorth: emptyResult.finalNetWorth,
-    finalDebt: emptyResult.finalDebt,
-    finalCash: emptyResult.finalCash,
-    finalIpCount: emptyResult.finalIpCount,
-  };
-
-  let evaluations = 0;
-  let stoppedEarly = false;
-  const bestHistory = [];
-  resetBestJsonl(cfg);
-
-  function recordBest(depth, kind = 'new-best') {
-    const event = {
-      kind,
-      depth,
-      evaluations,
-      foundAt: new Date().toISOString(),
-      finalNetWorth: Math.round(best.finalNetWorth),
-      additionalInvestments: best.plan.length,
-      finalDebt: Math.round(best.finalDebt),
-      finalCash: Math.round(best.finalCash),
-      finalIpCount: best.finalIpCount,
-      stoppedEarly,
-      config: cfg,
-      globals,
-      plan: publicPlan(best.plan),
-      scenario: scenarioPayload(globals, best.plan),
-      scenarioUrl: scenarioUrl(globals, best.plan),
-    };
-    bestHistory.push({
-      kind: event.kind,
-      depth: event.depth,
-      evaluations: event.evaluations,
-      foundAt: event.foundAt,
-      finalNetWorth: event.finalNetWorth,
-      additionalInvestments: event.additionalInvestments,
-    });
-    appendBestJsonl(cfg, event);
-    writeBestProgress(cfg, {
-      updatedAt: new Date().toISOString(),
-      evaluations,
-      depth,
-      stoppedEarly,
-      config: cfg,
-      best: bestSummary(best),
-      bestHistory,
-      scenarioUrl: scenarioUrl(globals, best.plan),
-    });
+export function dedupeCandidates(candidates) {
+  const byState = new Map();
+  for (const candidate of candidates) {
+    const existing = byState.get(candidate.stateKey);
+    if (candidateBetter(candidate, existing)) byState.set(candidate.stateKey, candidate);
   }
+  return [...byState.values()];
+}
 
-  recordBest(0, 'initial');
+function diverseSelect(candidates, limit) {
+  const unique = dedupeCandidates(candidates);
+  if (unique.length <= limit) return unique.sort((a,b)=>b.finalNetWorth-a.finalNetWorth);
+  const byCell = new Map();
+  for (const candidate of unique) {
+    const key = resourceCell(candidate);
+    if (candidateBetter(candidate, byCell.get(key))) byCell.set(key, candidate);
+  }
+  const cells = [...byCell.values()];
+  const selected = new Map();
+  const add = candidate => selected.set(candidate.stateKey, candidate);
+  const quota = Math.max(1, Math.floor(limit * 0.55));
+  [...cells].sort((a,b)=>b.finalNetWorth-a.finalNetWorth).slice(0,quota).forEach(add);
+  [...cells].sort((a,b)=>b.minimumCash-a.minimumCash || b.finalNetWorth-a.finalNetWorth).slice(0,Math.ceil(limit*.15)).forEach(add);
+  [...cells].sort((a,b)=>a.finalDebt-b.finalDebt || b.finalNetWorth-a.finalNetWorth).slice(0,Math.ceil(limit*.10)).forEach(add);
+  [...cells].sort((a,b)=>b.lenderHeadroom-a.lenderHeadroom || b.finalNetWorth-a.finalNetWorth).slice(0,Math.ceil(limit*.10)).forEach(add);
+  const cohorts = new Map();
+  for (const candidate of cells.sort((a,b)=>b.finalNetWorth-a.finalNetWorth)) {
+    const key = cohortKey(candidate);
+    if (!cohorts.has(key)) cohorts.set(key, []);
+    cohorts.get(key).push(candidate);
+  }
+  const queues = [...cohorts.values()];
+  let index = 0;
+  while (selected.size < limit && queues.some(queue=>queue.length)) {
+    const queue = queues[index++ % queues.length];
+    if (queue.length) add(queue.shift());
+  }
+  return [...selected.values()].sort((a,b)=>b.finalNetWorth-a.finalNetWorth).slice(0,limit);
+}
 
-  for (let depth = 1; depth <= cfg.maxBuys; depth++) {
-    const next = [];
-    let feasibleAtDepth = 0;
+function developmentTargets(plan) {
+  const developed = new Set(plan.filter(action=>action.type==='development').map(action=>action.targetId));
+  return plan.filter(action=>action.type==='property' && action.developable && !developed.has(action.id));
+}
 
-    debugLog(cfg, `depth ${depth}: exploring ${states.length} states across ${years.length} years x ${prices.length} property prices x ${stockAmounts.length} stock amounts x ${subtypes.length} subtypes x ${fundingPcts.length} funding mixes`);
-
-    for (const s of states) {
-      for (const y of years) {
-        if (y < s.lastYear) continue;
-
-        if (assetTypes.includes('stock')) {
-          for (const amount of stockAmounts) {
-            for (const cashFundingPct of fundingPcts) {
-              const inv = makeStockInvestment(s.plan.length + 1, y, amount, cashFundingPct);
-              const plan = [...s.plan, inv];
-              const result = evaluatePlan(globals, plan);
-              evaluations++;
-
-              if (cfg.maxEvaluations && evaluations >= cfg.maxEvaluations) {
-                stoppedEarly = true;
-                debugLog(cfg, `stopping early after ${evaluations.toLocaleString()} evaluations`);
-                break;
-              }
-
-              if (!result.feasible) continue;
-              feasibleAtDepth++;
-
-              const candidate = {
-                plan,
-                lastYear: cfg.onePerYear ? y + 1 : y,
-                finalNetWorth: result.finalNetWorth,
-                finalDebt: result.finalDebt,
-                finalCash: result.finalCash,
-                finalIpCount: result.finalIpCount,
-              };
-
-              next.push(candidate);
-              if (next.length > candidateLimit * 2) trimCandidates(next, candidateLimit);
-
-              if (candidate.finalNetWorth > best.finalNetWorth) {
-                best = candidate;
-                debugLog(cfg, `depth ${depth}: new best net worth ${Math.round(best.finalNetWorth).toLocaleString()} with ${best.plan.length} buys`);
-                recordBest(depth);
-              }
-            }
-            if (stoppedEarly) break;
-          }
-          if (stoppedEarly) break;
-        }
-
-        if (!assetTypes.includes('property')) continue;
-
-        for (const price of prices) {
-          for (const subtype of subtypes) {
-            for (const cashFundingPct of fundingPcts) {
-              const inv = makeInvestment(s.plan.length + 1, y, price, globals, subtype, cashFundingPct);
-              const plan = [...s.plan, inv];
-              const result = evaluatePlan(globals, plan);
-              evaluations++;
-
-              if (cfg.maxEvaluations && evaluations >= cfg.maxEvaluations) {
-                stoppedEarly = true;
-                debugLog(cfg, `stopping early after ${evaluations.toLocaleString()} evaluations`);
-                break;
-              }
-
-              if (!result.feasible) continue;
-              feasibleAtDepth++;
-
-              const candidate = {
-                plan,
-                lastYear: cfg.onePerYear ? y + 1 : y,
-                finalNetWorth: result.finalNetWorth,
-                finalDebt: result.finalDebt,
-                finalCash: result.finalCash,
-                finalIpCount: result.finalIpCount,
-              };
-
-              next.push(candidate);
-              if (next.length > candidateLimit * 2) trimCandidates(next, candidateLimit);
-
-              if (candidate.finalNetWorth > best.finalNetWorth) {
-                best = candidate;
-                debugLog(cfg, `depth ${depth}: new best net worth ${Math.round(best.finalNetWorth).toLocaleString()} with ${best.plan.length} buys`);
-                recordBest(depth);
-              }
-            }
-            if (stoppedEarly) break;
-          }
-          if (stoppedEarly) break;
-        }
-        if (stoppedEarly) break;
+function* actionsForState(state, globals, cfg, dimensions) {
+  const nextIndex = state.plan.length + 1;
+  for (const year of dimensions.years) {
+    if (year < state.lastYear) continue;
+    if (dimensions.assets.has('stock')) {
+      for (const amount of dimensions.stockAmounts) for (const funding of dimensions.funding) for (const owner of dimensions.owners) {
+        const action = makeStock(nextIndex, year, amount, funding, owner);
+        yield action;
       }
-      if (stoppedEarly) break;
     }
-
-    if (!next.length) break;
-
-  trimCandidates(next, candidateLimit);
-    next.sort((a, b) => b.finalNetWorth - a.finalNetWorth);
-
-    const deduped = [];
-    const seen = new Set();
-    for (const item of next) {
-      const key = signature(item.plan);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      deduped.push(item);
-      if (deduped.length >= cfg.beamWidth) break;
+    if (dimensions.assets.has('property')) {
+      for (const price of dimensions.prices) for (const subtype of dimensions.subtypes) for (const profileId of dimensions.profiles) {
+        if (profileId === 'land' && subtype !== 'established') continue;
+        for (const funding of dimensions.funding) for (const deposit of dimensions.deposits) for (const owner of dimensions.owners) {
+          const action = makeProperty(nextIndex, year, price, globals, subtype, funding, deposit, owner, profileId);
+          yield action;
+        }
+      }
     }
-
-    states = deduped.map((d) => ({ plan: d.plan, lastYear: d.lastYear }));
-    debugLog(cfg, `depth ${depth}: feasible ${feasibleAtDepth}, retained ${states.length}, total evaluations ${evaluations}`);
-    if (stoppedEarly) break;
+    if (dimensions.assets.has('development')) {
+      for (const target of developmentTargets(state.plan)) for (const wait of dimensions.developmentWaits) {
+        if (year < target.year + wait) continue;
+        for (const funding of dimensions.funding) {
+          const action = makeDevelopment(nextIndex, year, target, funding, wait, globals);
+          yield action;
+        }
+      }
+    }
   }
-
-  const url = scenarioUrl(globals, best.plan);
-  writeBestProgress(cfg, {
-    updatedAt: new Date().toISOString(),
-    evaluations,
-    depth: Math.min(cfg.maxBuys, best.plan.length),
-    stoppedEarly,
-    config: cfg,
-    best: bestSummary(best),
-    bestHistory,
-    scenarioUrl: url,
-  });
-
-  return { best, evaluations, config: cfg, url, stoppedEarly };
 }
 
-const cfg = parseArgs(process.argv.slice(2));
-const globals = { ...DEFAULT_GLOBALS, minCashBuffer: cfg.minCashBuffer };
-const result = optimise(globals, cfg);
+function hashUnit(text) {
+  let hash = 2166136261;
+  for (let index = 0; index < text.length; index++) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0) / 4294967296;
+}
 
-console.log(JSON.stringify({
-  config: result.config,
-  evaluations: result.evaluations,
-  best: bestSummary(result.best),
-  stoppedEarly: result.stoppedEarly,
-  scenarioUrl: result.url,
-}, null, 2));
+function estimatedActionCount(state, cfg, dimensions) {
+  const eligibleYears = dimensions.years.filter(year => year >= state.lastYear).length;
+  const stockPerYear = dimensions.assets.has('stock')
+    ? dimensions.stockAmounts.length * dimensions.funding.length * dimensions.owners.length : 0;
+  const profileSubtypePairs = dimensions.profiles.reduce((sum, profile) =>
+    sum + dimensions.subtypes.filter(subtype => profile !== 'land' || subtype === 'established').length, 0);
+  const propertyPerYear = dimensions.assets.has('property')
+    ? dimensions.prices.length * profileSubtypePairs * dimensions.funding.length * dimensions.deposits.length * dimensions.owners.length : 0;
+  return Math.max(1, eligibleYears * (stockPerYear + propertyPerYear));
+}
+
+function* sampledActionsForState(state, globals, cfg, dimensions) {
+  if (cfg.exact) {
+    yield* actionsForState(state, globals, cfg, dimensions);
+    return;
+  }
+  const estimated = estimatedActionCount(state, cfg, dimensions);
+  const samplingRate = Math.min(1, cfg.actionsPerState / estimated);
+  const seed = planSignature(state.plan);
+  for (const action of actionsForState(state, globals, cfg, dimensions)) {
+    // Development is sparse and strategically distinct, so never sample it away.
+    if (action.type === 'development' || hashUnit(`${seed}|${actionKey(action)}`) < samplingRate) yield action;
+  }
+}
+
+function dimensionsFromConfig(cfg) {
+  return {
+    years: range(cfg.startYear,cfg.endYear,1), prices: range(cfg.minPrice,cfg.maxPrice,cfg.stepPrice),
+    stockAmounts: range(cfg.minStockAmount,cfg.maxStockAmount,cfg.stockStep),
+    assets: new Set(csvStrings(cfg.assetTypes)), funding: fundingPcts(cfg),
+    deposits: csvNumbers(cfg.depositPcts,'depositPcts'), owners: csvNumbers(cfg.ownershipPcts,'ownershipPcts'),
+    profiles: csvStrings(cfg.propertyProfiles), developmentWaits: csvNumbers(cfg.developmentWaitYears,'developmentWaitYears'),
+    subtypes: cfg.subtype === 'any' ? ['new','established'] : [cfg.subtype],
+  };
+}
+
+function base64UrlEncode(text) {
+  return Buffer.from(text,'utf8').toString('base64').replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/g,'');
+}
+function scenarioPayload(globals,plan){return {globals,investments:plan,tab:'borrow'};}
+function scenarioUrl(globals,plan){return `http://localhost:8765/scenario_modeller.html?v=6&scenario=${base64UrlEncode(JSON.stringify(scenarioPayload(globals,plan)))}`;}
+function publicPlan(plan){return plan.map(publicAction);}
+function bestSummary(best){return {additionalInvestments:best.plan.length,finalNetWorth:Math.round(best.finalNetWorth),finalDebt:Math.round(best.finalDebt),finalCash:Math.round(best.finalCash),minimumCash:Math.round(best.minimumCash),finalIpCount:best.finalIpCount,plan:publicPlan(best.plan)};}
+function writeProgress(cfg,payload){if(cfg.bestJson)writeFileSync(cfg.bestJson,JSON.stringify(payload,null,2));}
+function appendProgress(cfg,payload){if(cfg.bestJsonl)appendFileSync(cfg.bestJsonl,`${JSON.stringify(payload)}\n`);}
+
+function localMutations(plan, cfg) {
+  const output = [];
+  const ownerChoices = csvNumbers(cfg.ownershipPcts,'ownershipPcts');
+  const depositChoices = csvNumbers(cfg.depositPcts,'depositPcts');
+  for (let index=0; index<plan.length; index++) {
+    const action = plan[index];
+    const variants = [];
+    for (const delta of [-1,1]) {
+      const year = action.year + delta;
+      if (year>=cfg.startYear && year<=cfg.endYear) variants.push({...action,year});
+    }
+    if (action.type==='property') {
+      for(const delta of [-cfg.stepPrice/2,cfg.stepPrice/2]){const price=action.price+delta;if(price>=cfg.minPrice&&price<=cfg.maxPrice)variants.push({...action,price});}
+      depositChoices.forEach(depositPct=>variants.push({...action,depositPct}));
+      ownerChoices.forEach(primaryOwnershipPct=>variants.push({...action,primaryOwnershipPct,owner:ownerFromPct(primaryOwnershipPct)}));
+    } else if(action.type==='stock') {
+      for(const delta of [-cfg.stockStep/2,cfg.stockStep/2]){const amount=action.amount+delta;if(amount>=cfg.minStockAmount&&amount<=cfg.maxStockAmount)variants.push({...action,amount});}
+      ownerChoices.forEach(primaryOwnershipPct=>variants.push({...action,primaryOwnershipPct,owner:ownerFromPct(primaryOwnershipPct)}));
+    }
+    for(const delta of [-cfg.fundingStepPct/2,cfg.fundingStepPct/2]){const pct=Math.max(0,Math.min(100,action.cashFundingPct+delta));variants.push({...action,cashFundingPct:pct,depositSource:sourceFromCashPct(pct)});}
+    for(const variant of variants){
+      const next=plan.map((item,i)=>i===index?variant:item);
+      next.sort((a,b)=>a.year-b.year||actionKey(a).localeCompare(actionKey(b)));
+      if(cfg.onePerYear && new Set(next.map(item=>item.year)).size !== next.length) continue;
+      output.push(next);
+    }
+  }
+  return output;
+}
+
+export function optimise(globals, cfg) {
+  validateConfig(cfg);
+  const dimensions = dimensionsFromConfig(cfg);
+  const started = performance.now();
+  const deadline = started + cfg.timeLimitMinutes*60000;
+  const empty = evaluatePlan(globals,[]);
+  let states=[candidateFrom([],empty,cfg.startYear,'')];
+  let best=states[0], evaluations=0, stoppedEarly=false, stopReason='search-exhausted', complete=true;
+  const seenPlans=new Set(['[]']);
+  const shallowestStateDepth = new Map([[states[0].stateKey, 0]]);
+  if(cfg.bestJsonl)writeFileSync(cfg.bestJsonl,'');
+
+  const shouldStop=()=>{
+    if(cfg.maxEvaluations!=null&&evaluations>=cfg.maxEvaluations){stopReason='evaluation-limit';return true;}
+    if(performance.now()>=deadline){stopReason='time-limit';return true;}
+    return false;
+  };
+  const recordBest=(depth,kind='new-best')=>{
+    const event={kind,depth,evaluations,foundAt:new Date().toISOString(),elapsedSeconds:(performance.now()-started)/1000,complete:false,exact:false,exactRequested:cfg.exact,stopReason:null,config:cfg,globals,best:bestSummary(best),scenario:scenarioPayload(globals,best.plan),scenarioUrl:scenarioUrl(globals,best.plan)};
+    appendProgress(cfg,event);writeProgress(cfg,event);
+  };
+  recordBest(0,'initial');
+
+  for(let depth=1;depth<=cfg.maxBuys;depth++){
+    const generated=[];
+    for(const state of states){
+      for(const action of sampledActionsForState(state,globals,cfg,dimensions)){
+        if(shouldStop()){stoppedEarly=true;complete=false;break;}
+        const plan=[...state.plan,action];
+        const signature=planSignature(plan);
+        if(seenPlans.has(signature))continue;
+        seenPlans.add(signature);
+        const result=evaluatePlan(globals,plan);evaluations++;
+        if(!result.feasible)continue;
+        const key=actionKey(action);
+        const candidate=candidateFrom(plan,result,cfg.onePerYear?action.year+1:action.year,cfg.onePerYear?'':key);
+        if(!cfg.exact){
+          const priorDepth = shallowestStateDepth.get(candidate.stateKey);
+          if(priorDepth != null && priorDepth <= plan.length) continue;
+          shallowestStateDepth.set(candidate.stateKey, plan.length);
+        }
+        generated.push(candidate);
+        if(candidateBetter(candidate,best)){best=candidate;recordBest(depth);}
+      }
+      if(stoppedEarly)break;
+    }
+    if(!generated.length)break;
+    const unique=cfg.exact?generated:dedupeCandidates(generated);
+    states=cfg.exact?unique:diverseSelect(unique,Math.min(cfg.beamWidth,cfg.candidateLimit));
+    if(cfg.debug)console.error(`depth ${depth}: generated ${generated.length}, unique ${unique.length}, retained ${states.length}, evaluations ${evaluations}`);
+    if(stoppedEarly)break;
+  }
+
+  // Anytime local refinement uses otherwise-idle budget and smaller half-steps around the best plans.
+  if(!cfg.exact&&!shouldStop()){
+    let seeds=diverseSelect([best,...states],Math.min(20,states.length+1));
+    for(let round=0;round<3&&!shouldStop();round++){
+      const improved=[];
+      for(const seed of seeds){for(const plan of localMutations(seed.plan,cfg)){
+        if(shouldStop()){stoppedEarly=true;complete=false;break;}
+        const signature=planSignature(plan);if(seenPlans.has(signature))continue;seenPlans.add(signature);
+        const result=evaluatePlan(globals,plan);evaluations++;if(!result.feasible)continue;
+        const candidate=candidateFrom(plan,result,seed.lastYear,seed.lastActionKey);improved.push(candidate);
+        if(candidateBetter(candidate,best)){best=candidate;recordBest(best.plan.length,'refinement');}
+      }if(stoppedEarly)break;}
+      if(!improved.length)break;seeds=diverseSelect(improved,Math.min(20,improved.length));
+    }
+  }
+
+  if(stoppedEarly)complete=false;
+  const elapsedSeconds=(performance.now()-started)/1000;
+  const payload={updatedAt:new Date().toISOString(),evaluations,elapsedSeconds,complete,exact:cfg.exact&&complete,stopReason:complete?'search-exhausted':stopReason,config:cfg,best:bestSummary(best),scenarioUrl:scenarioUrl(globals,best.plan)};
+  writeProgress(cfg,payload);
+  return {best,evaluations,elapsedSeconds,complete,exact:cfg.exact&&complete,stopReason:payload.stopReason,config:cfg,url:payload.scenarioUrl};
+}
+
+function main(){
+  try{
+    const cfg=parseArgs(process.argv.slice(2));
+    const globals={...DEFAULT_GLOBALS,minCashBuffer:cfg.minCashBuffer};
+    const result=optimise(globals,cfg);
+    console.log(JSON.stringify({config:result.config,evaluations:result.evaluations,elapsedSeconds:result.elapsedSeconds,complete:result.complete,exact:result.exact,stopReason:result.stopReason,best:bestSummary(result.best),scenarioUrl:result.url},null,2));
+  }catch(error){console.error(`Optimizer error: ${error.message}`);process.exitCode=1;}
+}
+
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)main();

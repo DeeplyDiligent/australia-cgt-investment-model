@@ -1,0 +1,109 @@
+{
+  "updatedAt": "2026-08-16T13:02:09.970Z",
+  "evaluations": 890529,
+  "elapsedSeconds": 326.185544551,
+  "complete": true,
+  "exact": false,
+  "stopReason": "search-exhausted",
+  "config": {
+    "maxBuys": 6,
+    "beamWidth": 160,
+    "candidateLimit": 3200,
+    "actionsPerState": 1200,
+    "maxEvaluations": null,
+    "timeLimitMinutes": 20,
+    "exact": false,
+    "minPrice": 500000,
+    "maxPrice": 1800000,
+    "stepPrice": 100000,
+    "minStockAmount": 25000,
+    "maxStockAmount": 400000,
+    "stockStep": 25000,
+    "assetTypes": "property,stock,development",
+    "fundingStepPct": 25,
+    "onePerYear": true,
+    "startYear": 2026,
+    "endYear": 2047,
+    "subtype": "any",
+    "depositSource": "any",
+    "depositPcts": "20,25,30",
+    "ownershipPcts": "50,100,0",
+    "propertyProfiles": "balanced,land,yield",
+    "developmentWaitYears": "2,4,6",
+    "minCashBuffer": 88000,
+    "bestJson": "artifacts/optimizer_ing_expanded_latest.json",
+    "bestJsonl": "artifacts/optimizer_ing_expanded_progress.jsonl",
+    "debug": true
+  },
+  "best": {
+    "additionalInvestments": 6,
+    "finalNetWorth": 6712509,
+    "finalDebt": 1400844,
+    "finalCash": 939470,
+    "minimumCash": 94531,
+    "finalIpCount": 1,
+    "plan": [
+      {
+        "type": "stock",
+        "year": 2028,
+        "depositSource": "mixed",
+        "cashFundingPct": 50,
+        "amount": 350000,
+        "owner": "primary",
+        "primaryOwnershipPct": 100
+      },
+      {
+        "type": "property",
+        "year": 2029,
+        "depositSource": "mixed",
+        "cashFundingPct": 50,
+        "price": 700000,
+        "subtype": "established",
+        "depositPct": 20,
+        "yieldPct": 4,
+        "interestPct": 6.3,
+        "owner": "primary",
+        "primaryOwnershipPct": 100,
+        "profileId": "balanced",
+        "developable": false
+      },
+      {
+        "type": "stock",
+        "year": 2033,
+        "depositSource": "mixed",
+        "cashFundingPct": 25,
+        "amount": 250000,
+        "owner": "primary",
+        "primaryOwnershipPct": 100
+      },
+      {
+        "type": "stock",
+        "year": 2036,
+        "depositSource": "equity",
+        "cashFundingPct": 0,
+        "amount": 87500,
+        "owner": "joint",
+        "primaryOwnershipPct": 50
+      },
+      {
+        "type": "stock",
+        "year": 2038,
+        "depositSource": "cash",
+        "cashFundingPct": 100,
+        "amount": 175000,
+        "owner": "joint",
+        "primaryOwnershipPct": 50
+      },
+      {
+        "type": "stock",
+        "year": 2042,
+        "depositSource": "cash",
+        "cashFundingPct": 100,
+        "amount": 325000,
+        "owner": "primary",
+        "primaryOwnershipPct": 100
+      }
+    ]
+  },
+  "scenarioUrl": "http://localhost:8765/scenario_modeller.html?v=6&scenario=eyJnbG9iYWxzIjp7InNlcnZpY2VhYmlsaXR5TW9kZSI6Imh5YnJpZC1pbmciLCJncm9zc0luY29tZSI6MjAwMDAwLCJwYXJ0bmVyR3Jvc3NJbmNvbWUiOjY3MDAwLCJpbmNvbWVHcm93dGhQY3QiOjIuNSwibWFyZ2luYWxUYXhSYXRlIjowLjQ3LCJwcmltYXJ5TWFyZ2luYWxUYXhSYXRlIjowLjQ3LCJwYXJ0bmVyTWFyZ2luYWxUYXhSYXRlIjowLjMsImN1cnJlbnRZZWFyU3VycGx1c0ZyYWN0aW9uIjowLjU4MzMzMzMzMzMzMzMzMzQsImNhdGVnb3J5UHJpY2VCYW5kRHJpZnRQY3QiOjQsImxvd2VyQmFuZERyaWZ0UGN0Ijo0LjUsInVwcGVyQmFuZERyaWZ0UGN0Ijo1LjUsImNhc2hSZXR1cm5QY3QiOjQsInN0b2NrR3Jvd3RoUGN0Ijo4LCJzdG9ja0RpdmlkZW5kUGN0IjoyLjUsInN0b2NrRGl2aWRlbmRUYXhSYXRlUGN0IjoxNywicHJvcGVydHlHcm93dGhQY3QiOjQsInByb3BlcnR5WWllbGRQY3QiOjQsInJlbnRHcm93dGhQY3QiOjQuNSwiaW50ZXJlc3RSYXRlUGN0Ijo2LjMsIm5vbkludGVyZXN0Q29zdFBjdCI6MS4yLCJwcmluY2lwYWxSZXBheVBjdCI6MS41LCJzdHJlc3NCdWZmZXJQY3QiOjMsInJlbnRTaGFkaW5nUGN0Ijo4MCwibGl2aW5nRXhwZW5zZXNBbm51YWwiOjY0NDIzLCJzZXJ2aWNlYWJpbGl0eUxvYW5UZXJtWWVhcnMiOjMwLCJpbmNsdWRlTmVnYXRpdmVHZWFyaW5nSW5TZXJ2aWNlYWJpbGl0eSI6dHJ1ZSwiY3JlZGl0Q2FyZExpbWl0IjoyNTAwMCwiY3JlZGl0Q2FyZEFzc2Vzc21lbnRSYXRlUGN0IjozLjgsImhlY3NBbm51YWwiOjE2OTUsInByaW1hcnlIYXNIZWxwRGVidCI6ZmFsc2UsInByaW1hcnlIZWxwQmFsYW5jZSI6MCwicHJpbWFyeUhlbHBSZXBheW1lbnRBbm51YWwiOjAsInBhcnRuZXJIYXNIZWxwRGVidCI6dHJ1ZSwicGFydG5lckhlbHBCYWxhbmNlIjo0MDAwMCwicGFydG5lckhlbHBSZXBheW1lbnRBbm51YWwiOjAsImhvdXNlaG9sZFBvc3Rjb2RlIjoiMjc2MiIsImRlZmF1bHRJbnZlc3RtZW50UG9zdGNvZGUiOiIyNzYyIiwiZGVwZW5kYW50cyI6MCwiZGlzY3JldGlvbmFyeUV4cGVuc2VzQW5udWFsIjowLCJwbGFubmluZ0R0aUNhcCI6NiwicGxhbm5pbmdNYXhTZWN1cml0eUx2ciI6MC44LCJpbnZlc3RtZW50RnVuZGluZ1N0cmF0ZWd5IjoicmVkcmF3IiwicHVyY2hhc2VUaW1pbmciOiJlbmQteWVhciIsImVuZm9yY2VPbmdvaW5nQ2FzaEJ1ZmZlciI6dHJ1ZSwiZGV2ZWxvcG1lbnQiOnsiYnVpbGRDb3N0IjozMjgwMDAsInZhbHVlQWRkZWQiOjI5NTIwMCwiYW5udWFsUmVudEFkZGVkIjoyODYwMCwiYW5udWFsQ29zdHNBZGRlZCI6NTcyMCwiaW1wcm92ZW1lbnRHcm93dGhQY3QiOjIsIm1pbmltdW1XYWl0WWVhcnMiOjJ9LCJzZXJ2aWNlYWJpbGl0eUJ1ZmZlckFubnVhbCI6MCwibWluQ2FzaEJ1ZmZlciI6ODgwMDAsImR0aUNhcCI6NiwiZGVwb3NpdFBjdCI6MjAsInN0YW1wRHV0eVBjdCI6NS41LCJwcm9wZXJ0eVZhbHVhdGlvbkZyZWV6ZVllYXJzIjoxLCJwcG9yIjp7Imdyb3d0aFBjdCI6NCwicHJpbmNpcGFsUmVwYXlQY3QiOjMsImxvYW5SYXRlUGN0Ijo1Ljk1LCJyZXBheW1lbnRNb250aGx5Ijo0NDk5LCJhc3Nlc3NlZFJlcGF5bWVudE1vbnRobHkiOjY4ODMsInJlbWFpbmluZ1Rlcm1ZZWFycyI6MjgsInVzZUNhc2hBc09mZnNldCI6dHJ1ZX19LCJpbnZlc3RtZW50cyI6W3siaWQiOiJvcHQtMSIsInR5cGUiOiJzdG9jayIsIm5hbWUiOiJPUFQgc3RvY2sgMjAyOCBAIDM1MCwwMDAiLCJ5ZWFyIjoyMDI4LCJhbW91bnQiOjM1MDAwMCwiZGVwb3NpdFNvdXJjZSI6Im1peGVkIiwiY2FzaEZ1bmRpbmdQY3QiOjUwLCJvd25lciI6InByaW1hcnkiLCJwcmltYXJ5T3duZXJzaGlwUGN0IjoxMDB9LHsiaWQiOiJvcHQtMiIsInR5cGUiOiJwcm9wZXJ0eSIsInN1YnR5cGUiOiJlc3RhYmxpc2hlZCIsImRlcG9zaXRTb3VyY2UiOiJtaXhlZCIsImNhc2hGdW5kaW5nUGN0Ijo1MCwibmFtZSI6Ik9QVCBiYWxhbmNlZCAyMDI5IEAgNzAwLDAwMCIsInllYXIiOjIwMjksInByaWNlIjo3MDAwMDAsImRlcG9zaXRQY3QiOjIwLCJ5aWVsZFBjdCI6NCwiZ3Jvd3RoTW9kZSI6ImF1dG8iLCJpbnRlcmVzdFBjdCI6Ni4zLCJwb3N0Y29kZSI6IjI3NjIiLCJvd25lciI6InByaW1hcnkiLCJwcmltYXJ5T3duZXJzaGlwUGN0IjoxMDAsImRldmVsb3BhYmxlIjpmYWxzZSwicHJvZmlsZUlkIjoiYmFsYW5jZWQifSx7ImlkIjoib3B0LTMiLCJ0eXBlIjoic3RvY2siLCJuYW1lIjoiT1BUIHN0b2NrIDIwMzMgQCAyNTAsMDAwIiwieWVhciI6MjAzMywiYW1vdW50IjoyNTAwMDAsImRlcG9zaXRTb3VyY2UiOiJtaXhlZCIsImNhc2hGdW5kaW5nUGN0IjoyNSwib3duZXIiOiJwcmltYXJ5IiwicHJpbWFyeU93bmVyc2hpcFBjdCI6MTAwfSx7ImlkIjoib3B0LTQiLCJ0eXBlIjoic3RvY2siLCJuYW1lIjoiT1BUIHN0b2NrIDIwMzYgQCA3NSwwMDAiLCJ5ZWFyIjoyMDM2LCJhbW91bnQiOjg3NTAwLCJkZXBvc2l0U291cmNlIjoiZXF1aXR5IiwiY2FzaEZ1bmRpbmdQY3QiOjAsIm93bmVyIjoiam9pbnQiLCJwcmltYXJ5T3duZXJzaGlwUGN0Ijo1MH0seyJpZCI6Im9wdC01IiwidHlwZSI6InN0b2NrIiwibmFtZSI6Ik9QVCBzdG9jayAyMDM4IEAgMTc1LDAwMCIsInllYXIiOjIwMzgsImFtb3VudCI6MTc1MDAwLCJkZXBvc2l0U291cmNlIjoiY2FzaCIsImNhc2hGdW5kaW5nUGN0IjoxMDAsIm93bmVyIjoiam9pbnQiLCJwcmltYXJ5T3duZXJzaGlwUGN0Ijo1MH0seyJpZCI6Im9wdC02IiwidHlwZSI6InN0b2NrIiwibmFtZSI6Ik9QVCBzdG9jayAyMDQzIEAgMzI1LDAwMCIsInllYXIiOjIwNDIsImFtb3VudCI6MzI1MDAwLCJkZXBvc2l0U291cmNlIjoiY2FzaCIsImNhc2hGdW5kaW5nUGN0IjoxMDAsIm93bmVyIjoicHJpbWFyeSIsInByaW1hcnlPd25lcnNoaXBQY3QiOjEwMH1dLCJ0YWIiOiJib3Jyb3cifQ"
+}

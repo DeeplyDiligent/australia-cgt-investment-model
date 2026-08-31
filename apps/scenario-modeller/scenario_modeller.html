@@ -164,10 +164,10 @@ import htm from 'https://esm.sh/htm@3.1.1';
 import Chart from 'https://esm.sh/chart.js@4.4.3/auto';
 import {
   START_YEAR, END_YEAR, YEARS, AVAILABLE_TO_INVEST, INITIAL_STATE, DEFAULT_GLOBALS,
-  fmt, fmtK, pct, simulate, borrowingCapacity, afterTaxIncome, householdGross, householdNet,
+  fmt, fmtK, pct, simulate, assessScenarioMortgage, afterTaxIncome, householdGross, householdNet,
   defaultGrowthScheduleForProperty, growthScheduleSummary, priceBandThresholdsForYear,
-  fundingCashPct, fundingParts, usablePporEquityForYear, usableIpEquityForYear,
-} from './engine.js?v=5';
+  fundingCashPct, fundingParts, usablePporEquityForYear,
+} from './engine.js?v=6';
 
 const html = htm.bind(h);
 
@@ -176,7 +176,8 @@ function uid() { return Math.random().toString(36).slice(2, 9); }
 // ---------- UI COMPONENTS ----------
 const STORAGE_KEY = 'scenario-modeller-v1';
 const SCENARIO_PARAM = 'scenario';
-const DEFAULT_OPTIMIZER_JSONL = 'artifacts/optimizer_50_buys_deeper_best.jsonl';
+const OPTIMIZER_ARTIFACTS_DIR = 'artifacts/';
+const DEFAULT_OPTIMIZER_JSONL = 'artifacts/optimizer_smoke_best.jsonl';
 
 function toBase64Url(jsonText) {
   return btoa(unescape(encodeURIComponent(jsonText)))
@@ -229,13 +230,90 @@ function loadSaved() {
   } catch (e) { console.warn('Failed to load saved state', e); return null; }
 }
 
+function parseOptimizerJsonl(text) {
+  return text
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(Boolean)
+    .map((line, idx) => {
+      try { return { idx, ...JSON.parse(line) }; }
+      catch { return null; }
+    })
+    .filter(Boolean);
+}
+
+function scenarioFromOptimizerEntry(entry) {
+  return entry?.scenario || parseScenarioFromUrl(entry?.scenarioUrl || '');
+}
+
+async function fetchOptimizerEntries(path) {
+  const response = await fetch(`${path}?t=${Date.now()}`, { cache: 'no-store' });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return parseOptimizerJsonl(await response.text());
+}
+
+async function discoverOptimizerJsonlPaths() {
+  const response = await fetch(`${OPTIMIZER_ARTIFACTS_DIR}?t=${Date.now()}`, { cache: 'no-store' });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+
+  const document = new DOMParser().parseFromString(await response.text(), 'text/html');
+  const paths = [...document.querySelectorAll('a[href]')]
+    .map(link => new URL(link.getAttribute('href'), response.url))
+    .filter(url => url.origin === window.location.origin && url.pathname.toLowerCase().endsWith('.jsonl'));
+
+  const candidates = await Promise.all(paths.map(async url => {
+    try {
+      const head = await fetch(url, { method: 'HEAD', cache: 'no-store' });
+      return {
+        path: `${OPTIMIZER_ARTIFACTS_DIR}${decodeURIComponent(url.pathname.split('/').pop())}`,
+        modified: Date.parse(head.headers.get('Last-Modified') || '') || 0,
+      };
+    } catch {
+      return { path: `${OPTIMIZER_ARTIFACTS_DIR}${decodeURIComponent(url.pathname.split('/').pop())}`, modified: 0 };
+    }
+  }));
+
+  return candidates
+    .sort((a, b) => b.modified - a.modified || b.path.localeCompare(a.path))
+    .map(candidate => candidate.path);
+}
+
+async function loadLatestOptimizerScenario() {
+  let paths;
+  try {
+    paths = await discoverOptimizerJsonlPaths();
+  } catch (e) {
+    console.warn('Failed to discover optimizer JSONL files; using fallback', e);
+    paths = [];
+  }
+
+  if (!paths.includes(DEFAULT_OPTIMIZER_JSONL)) paths.push(DEFAULT_OPTIMIZER_JSONL);
+
+  for (const path of paths) {
+    try {
+      const entries = await fetchOptimizerEntries(path);
+      const entry = [...entries].reverse().find(candidate => scenarioFromOptimizerEntry(candidate));
+      if (entry) return { path, scenario: scenarioFromOptimizerEntry(entry) };
+    } catch (e) {
+      console.warn(`Failed to load optimizer JSONL file ${path}`, e);
+    }
+  }
+  return null;
+}
+
 function normalizeScenarioState(source) {
-  return {
-    globals: source?.globals
-      ? { ...DEFAULT_GLOBALS, ...source.globals, ppor: { ...DEFAULT_GLOBALS.ppor, ...(source.globals.ppor||{}) } }
-      : DEFAULT_GLOBALS,
+  if (!source?.globals) return {
+    globals: DEFAULT_GLOBALS,
     investments: source?.investments ?? DEFAULT_INVESTMENTS,
     tab: source?.tab ?? 'chart',
+  };
+  const globals = { ...DEFAULT_GLOBALS, ...source.globals, ppor: { ...DEFAULT_GLOBALS.ppor, ...(source.globals.ppor||{}) } };
+  // Preserve old shared/saved scenario semantics instead of silently applying a new lender policy.
+  if (!Object.prototype.hasOwnProperty.call(source.globals, 'serviceabilityMode')) globals.serviceabilityMode = 'legacy';
+  return {
+    globals,
+    investments: source.investments ?? DEFAULT_INVESTMENTS,
+    tab: source.tab ?? 'chart',
   };
 }
 
@@ -352,7 +430,7 @@ function PropertyFundingBreakdown({ investment, globals, compact = false }) {
   const depositPct = Number(investment?.depositPct ?? globals.depositPct ?? 0);
   const stampDutyPct = Number(globals?.stampDutyPct ?? 0);
   const deposit = price * depositPct / 100;
-  const costs = price * stampDutyPct / 100;
+  const costs = price * stampDutyPct / 100 + Number(investment?.additionalPurchaseCosts || 0) + Number(investment?.lmiAmount || 0);
   const depositParts = fundingParts(deposit, investment);
   const costParts = fundingParts(costs, investment);
   const totalCash = depositParts.cashUsed + costParts.cashUsed;
@@ -373,7 +451,9 @@ function PropertyFundingBreakdown({ investment, globals, compact = false }) {
 
 function App() {
   const fromQuery = parseScenarioFromQuery();
-  const initial = normalizeScenarioState(fromQuery || loadSaved());
+  const saved = fromQuery ? null : loadSaved();
+  const shouldLoadLatestOptimizer = !fromQuery && !saved;
+  const initial = normalizeScenarioState(fromQuery || saved);
 
   if (fromQuery) {
     try {
@@ -390,6 +470,22 @@ function App() {
   const [pickerError, setPickerError] = useState('');
   const [pickerPath, setPickerPath] = useState(DEFAULT_OPTIMIZER_JSONL);
   const [pickerEntries, setPickerEntries] = useState([]);
+
+  useEffect(() => {
+    if (!shouldLoadLatestOptimizer) return;
+    let cancelled = false;
+
+    loadLatestOptimizerScenario().then(result => {
+      if (cancelled || !result) return;
+      const normalized = normalizeScenarioState(result.scenario);
+      setGlobals(normalized.globals);
+      setInvestments(normalized.investments);
+      setTab(normalized.tab);
+      setPickerPath(result.path);
+    });
+
+    return () => { cancelled = true; };
+  }, []);
 
   useEffect(() => {
     try {
@@ -432,18 +528,7 @@ function App() {
     setPickerLoading(true);
     setPickerError('');
     try {
-      const response = await fetch(`${pickerPath}?t=${Date.now()}`, { cache: 'no-store' });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const text = await response.text();
-      const entries = text
-        .split(/\r?\n/)
-        .map(line => line.trim())
-        .filter(Boolean)
-        .map((line, idx) => {
-          try { return { idx, ...JSON.parse(line) }; }
-          catch { return null; }
-        })
-        .filter(Boolean)
+      const entries = (await fetchOptimizerEntries(pickerPath))
         .sort((a, b) => (b.finalNetWorth || 0) - (a.finalNetWorth || 0));
       setPickerEntries(entries);
       if (!entries.length) setPickerError('No valid JSONL entries found in the selected file.');
@@ -462,7 +547,7 @@ function App() {
   };
 
   const applyOptimizerEntry = (entry) => {
-    const scenario = entry?.scenario || parseScenarioFromUrl(entry?.scenarioUrl || '');
+    const scenario = scenarioFromOptimizerEntry(entry);
     if (!scenario) {
       alert('This entry does not contain a valid scenario payload.');
       return;
@@ -581,7 +666,7 @@ function LeftPanel({ globals, setGlobals, sim, resetAll, copyShareLink, openScen
           <div class="stat"><div class="l">Stocks</div><div class="v">${fmtK(INITIAL_STATE.stocks)}</div></div>
           <div class="stat"><div class="l">PPOR equity</div><div class="v">${fmtK(INITIAL_STATE.ppor.value - INITIAL_STATE.ppor.loan)}</div></div>
           <div class="stat"><div class="l">IP equity</div><div class="v">${fmtK(initialIpEquity)}</div></div>
-          <div class="stat" style="grid-column:span 2"><div class="l">Usable equity @ 80% LVR</div><div class="v">${fmtK(initialUsablePporEquity + initialUsableIpEquity)}</div></div>
+          <div class="stat" style="grid-column:span 2"><div class="l">Total usable equity @ 80% LVR</div><div class="v">${fmtK(initialUsablePporEquity + initialUsableIpEquity)}</div><div class="muted">Modelled top-ups currently draw only against PPOR equity.</div></div>
         </div>
         <div style="margin-top:10px" class="stat">
           <div class="l">Starting net worth</div>
@@ -641,27 +726,65 @@ function LeftPanel({ globals, setGlobals, sim, resetAll, copyShareLink, openScen
         </div>
         <${NumField} label="Dividend tax after franking" suffix="%" value=${globals.stockDividendTaxRatePct} step=${0.1} onChange=${v=>set('stockDividendTaxRatePct',v)} />
         <h3 style="margin-top:14px">Borrowing rules</h3>
-        <div class="row">
-          <${NumField} label="DTI cap" suffix="× income" value=${globals.dtiCap} step=${0.1} onChange=${v=>set('dtiCap',v)} />
-          <${NumField} label="Stress buffer" suffix="%" value=${globals.stressBufferPct} step=${0.1} onChange=${v=>set('stressBufferPct',v)} />
+        <label>Mortgage assessment</label>
+        <select value=${globals.serviceabilityMode || 'hybrid-ing'} onChange=${e=>set('serviceabilityMode', e.target.value)}>
+          <option value="hybrid-ing">ING 36.2.2/118 + planning safeguards</option>
+          <option value="legacy">Legacy approximation (comparison only)</option>
+        </select>
+        <div class="muted" style="margin-top:4px">Every mortgage and equity top-up must pass before the portfolio changes.</div>
+        <div class="row" style="margin-top:8px">
+          <${NumField} label="Planning DTI cap" suffix="× income" value=${globals.planningDtiCap ?? globals.dtiCap} step=${0.1} onChange=${v=>set('planningDtiCap',v)} />
+          <${NumField} label="Dependants" value=${globals.dependants || 0} step=${1} onChange=${v=>set('dependants',v)} />
         </div>
-        <div class="row">
-          <${NumField} label="Living expenses (HEM)" suffix="$/yr" value=${globals.livingExpensesAnnual} step=${1000} onChange=${v=>set('livingExpensesAnnual',v)} />
-          <${NumField} label="Rent shading" suffix="%" value=${globals.rentShadingPct} step=${1} onChange=${v=>set('rentShadingPct',v)} />
-        </div>
-        <div class="row">
-          <${NumField} label="Credit card limits" suffix="$" value=${globals.creditCardLimit || 0} step=${1000} onChange=${v=>set('creditCardLimit',v)} />
-          <${NumField} label="Card assessment" suffix="%/mo" value=${globals.creditCardAssessmentRatePct || 0} step=${0.1} onChange=${v=>set('creditCardAssessmentRatePct',v)} />
-        </div>
-        <div class="row">
-          <${NumField} label="HECS commitment" suffix="$/yr" value=${globals.hecsAnnual || 0} step=${100} onChange=${v=>set('hecsAnnual',v)} />
-          <${NumField} label="Serviceability buffer" suffix="$/yr" value=${globals.serviceabilityBufferAnnual || 0} step=${1000} onChange=${v=>set('serviceabilityBufferAnnual',v)} />
-        </div>
+        <label>Household postcode</label>
+        <input type="text" inputmode="numeric" maxlength="4" value=${globals.householdPostcode || ''} onInput=${e=>set('householdPostcode', e.target.value.replace(/\D/g,'').slice(0,4))} />
+        ${(globals.serviceabilityMode || 'hybrid-ing') === 'legacy' ? html`
+          <div class="row">
+            <${NumField} label="DTI cap" suffix="× income" value=${globals.dtiCap} step=${0.1} onChange=${v=>set('dtiCap',v)} />
+            <${NumField} label="Stress buffer" suffix="%" value=${globals.stressBufferPct} step=${0.1} onChange=${v=>set('stressBufferPct',v)} />
+          </div>
+          <div class="row">
+            <${NumField} label="Living expenses" suffix="$/yr" value=${globals.livingExpensesAnnual} step=${1000} onChange=${v=>set('livingExpensesAnnual',v)} />
+            <${NumField} label="Rent shading" suffix="%" value=${globals.rentShadingPct} step=${1} onChange=${v=>set('rentShadingPct',v)} />
+          </div>
+          <div class="row">
+            <${NumField} label="Credit card limits" suffix="$" value=${globals.creditCardLimit || 0} step=${1000} onChange=${v=>set('creditCardLimit',v)} />
+            <${NumField} label="Card assessment" suffix="%/mo" value=${globals.creditCardAssessmentRatePct || 0} step=${0.1} onChange=${v=>set('creditCardAssessmentRatePct',v)} />
+          </div>
+          <div class="row">
+            <${NumField} label="HECS commitment" suffix="$/yr" value=${globals.hecsAnnual || 0} step=${100} onChange=${v=>set('hecsAnnual',v)} />
+            <${NumField} label="Serviceability buffer" suffix="$/yr" value=${globals.serviceabilityBufferAnnual || 0} step=${1000} onChange=${v=>set('serviceabilityBufferAnnual',v)} />
+          </div>
+        ` : html`
+          <${NumField} label="Declared non-discretionary living expenses" suffix="$/yr; ING HEM floor applies" value=${globals.livingExpensesAnnual} step=${1000} onChange=${v=>set('livingExpensesAnnual',v)} />
+          <${NumField} label="Declared discretionary living expenses" suffix="$/yr; added above HEM" value=${globals.discretionaryExpensesAnnual || 0} step=${1000} onChange=${v=>set('discretionaryExpensesAnnual',v)} />
+          <${NumField} label="Other-FI credit card limits" suffix="$; ING assesses 3.8%/mo" value=${globals.creditCardLimit || 0} step=${1000} onChange=${v=>set('creditCardLimit',v)} />
+          <div class="row">
+            <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" checked=${!!globals.primaryHasHelpDebt} onChange=${e=>set('primaryHasHelpDebt',e.target.checked)} />Primary has HELP</label>
+            <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" checked=${!!globals.partnerHasHelpDebt} onChange=${e=>set('partnerHasHelpDebt',e.target.checked)} />Partner has HELP</label>
+          </div>
+          <div class="row">
+            <${NumField} label="Primary HELP balance" suffix="$" value=${globals.primaryHelpBalance || 0} step=${1000} onChange=${v=>set('primaryHelpBalance',v)} />
+            <${NumField} label="Partner HELP balance" suffix="$" value=${globals.partnerHelpBalance || 0} step=${1000} onChange=${v=>set('partnerHelpBalance',v)} />
+          </div>
+          <div class="row">
+            <${NumField} label="Primary declared HELP repayment" suffix="$/yr; 0 = ING calculated" value=${globals.primaryHelpRepaymentAnnual || 0} step=${100} onChange=${v=>set('primaryHelpRepaymentAnnual',v)} />
+            <${NumField} label="Partner declared HELP repayment" suffix="$/yr; 0 = ING calculated" value=${globals.partnerHelpRepaymentAnnual || 0} step=${100} onChange=${v=>set('partnerHelpRepaymentAnnual',v)} />
+          </div>
+          <div class="muted">ING policy supplies the 3% mortgage buffer, postcode rent shading, HEM tables and card assessment factors.</div>
+        `}
         <label style="display:flex;align-items:center;gap:6px;margin-top:8px">
           <input type="checkbox" checked=${!!globals.includeNegativeGearingInServiceability} onChange=${e=>set('includeNegativeGearingInServiceability',e.target.checked)} />
           Include negative gearing in serviceability
         </label>
         <${NumField} label="Protected cash buffer" suffix="$" value=${globals.minCashBuffer || 0} step=${1000} onChange=${v=>set('minCashBuffer',v)} />
+        <label>Cash-funded investment tracing</label>
+        <select value=${globals.investmentFundingStrategy || 'redraw'} onChange=${e=>set('investmentFundingStrategy',e.target.value)}>
+          <option value="redraw">Repay PPOR then redraw into traced investment split</option>
+          <option value="offset">Withdraw from offset only (not deductible)</option>
+        </select>
+        <label style="display:flex;align-items:center;gap:6px;margin-top:8px"><input type="checkbox" checked=${globals.enforceOngoingCashBuffer !== false} onChange=${e=>set('enforceOngoingCashBuffer',e.target.checked)} />Enforce protected reserve every year</label>
+        <div class="muted">Transactions settle at year-end. Redraw keeps net PPOR principal unchanged for the cash-funded amount but traces that split to the investment purpose.</div>
         <h3 style="margin-top:14px">PPOR</h3>
         <div class="row">
           <${NumField} label="Growth" suffix="%" value=${globals.ppor.growthPct} step=${0.1} onChange=${v=>setPpor('growthPct',v)} />
@@ -671,7 +794,7 @@ function LeftPanel({ globals, setGlobals, sim, resetAll, copyShareLink, openScen
           <${NumField} label="Monthly repayment" suffix="$" value=${globals.ppor.repaymentMonthly ?? 4499} step=${50} onChange=${v=>setPpor('repaymentMonthly',v)} />
           <${NumField} label="Remaining term" suffix="years" value=${globals.ppor.remainingTermYears ?? 28} step=${1} onChange=${v=>setPpor('remainingTermYears',v)} />
         </div>
-        <${NumField} label="Assessed repayment" suffix="$/mo" value=${globals.ppor.assessedRepaymentMonthly ?? 6883} step=${50} onChange=${v=>setPpor('assessedRepaymentMonthly',v)} />
+        ${(globals.serviceabilityMode || 'hybrid-ing') === 'legacy' && html`<${NumField} label="Assessed repayment" suffix="$/mo" value=${globals.ppor.assessedRepaymentMonthly ?? 6883} step=${50} onChange=${v=>setPpor('assessedRepaymentMonthly',v)} />`}
         <div class="muted" style="margin-top:4px">Cash is treated as PPOR offset, so it reduces home-loan interest rather than earning cash interest.</div>
       </div>
     </div>
@@ -693,7 +816,7 @@ function CenterPanel({ sim, tab, setTab, globals, investments }) {
         ${tab==='cash' && html`<${CashChart} sim=${sim} />`}
         ${tab==='borrow' && html`<${BorrowChart} sim=${sim} globals=${globals} />`}
         ${tab==='buckets' && html`<${BucketChart} sim=${sim} globals=${globals} investments=${investments} />`}
-        ${tab==='table' && html`<${YearTable} sim=${sim} />`}
+        ${tab==='table' && html`<${YearTable} sim=${sim} globals=${globals} />`}
       </div>
       <div class="panel">
         <h2>Warnings</h2>
@@ -773,13 +896,15 @@ function BorrowChart({ sim, globals }) {
       labels: r.map(x=>x.year),
       datasets: [
         { label: 'Debt', data: r.map(x=>x.totalDebt), borderColor: '#f87171', backgroundColor: 'rgba(248,113,113,.15)', fill:true, tension:0.3 },
-        { label: 'DTI cap', data: r.map(x=>globals.dtiCap*householdGross(globals, x.year)), borderColor:'#fbbf24', borderDash:[6,4], pointRadius:0 },
-        { label: 'Remaining borrowing room', data: r.map(x=>x.borrowingRoom), borderColor:'#4ade80', backgroundColor: 'rgba(74,222,128,.1)', fill:true, tension:0.3 },
+        { label: (globals.serviceabilityMode || 'hybrid-ing') === 'legacy' ? 'DTI cap' : 'Conservative planning DTI cap', data: r.map(x=>(globals.planningDtiCap ?? globals.dtiCap)*householdGross(globals, x.year)), borderColor:'#fbbf24', borderDash:[6,4], pointRadius:0 },
+        ...((globals.serviceabilityMode || 'hybrid-ing') === 'legacy' ? [
+          { label: 'Legacy remaining borrowing room', data: r.map(x=>x.borrowingRoom), borderColor:'#4ade80', backgroundColor:'rgba(74,222,128,.1)', fill:true, tension:0.3 },
+        ] : []),
       ],
     },
     options: CHART_OPTS,
   }), [sim, globals]);
-  return html`<div style="height:420px"><canvas ref=${ref}></canvas></div>`;
+  return html`<div><div style="height:420px"><canvas ref=${ref}></canvas></div>${(globals.serviceabilityMode || 'hybrid-ing') !== 'legacy' && html`<div class="muted" style="margin-top:6px">Exact ING capacity depends on the proposed price, rent, LVR and facilities. Use Price buckets or each investment's assessment rather than a single generic room figure.</div>`}</div>`;
 }
 
 function BucketChart({ sim, globals, investments }) {
@@ -794,10 +919,8 @@ function BucketChart({ sim, globals, investments }) {
 
   function usableEquityForRow(row) {
     const ppor = row.decisionPpor || { value: row.pporValue || 0, loan: row.pporLoan || 0 };
-    const ips = row.decisionIps || [];
     const pporUsable = usablePporEquityForYear(ppor, globals, row.year);
-    const ipUsable = usableIpEquityForYear(ips, row.year, globals);
-    return pporUsable + ipUsable;
+    return pporUsable; // Modelled equity draw is a PPOR-secured top-up; IP equity is not silently reassigned.
   }
 
   function isFeasibleAtPrice(row, price, depositSource, subtype) {
@@ -824,10 +947,8 @@ function BucketChart({ sim, globals, investments }) {
       yieldPct: globals.propertyYieldPct,
       subtype,
     };
-    const cap = borrowingCapacity(globals, decisionIps, decisionPpor, prospective, row.year);
-    if (totalNewDebt > cap.dtiRoom) return false;
-    if (totalNewDebt > cap.servRoom) return false;
-    return true;
+    const assessment = assessScenarioMortgage(globals, decisionIps, decisionPpor, { ...prospective, type: 'property' }, { baseLoan, equityDraw }, row.year);
+    return assessment.pass;
   }
 
   function isBankFeasibleAtPrice(row, price, depositSource, subtype) {
@@ -846,8 +967,8 @@ function BucketChart({ sim, globals, investments }) {
       yieldPct: globals.propertyYieldPct,
       subtype,
     };
-    const cap = borrowingCapacity(globals, decisionIps, decisionPpor, prospective, row.year);
-    return totalNewDebt <= cap.dtiRoom && totalNewDebt <= cap.servRoom;
+    const assessment = assessScenarioMortgage(globals, decisionIps, decisionPpor, { ...prospective, type: 'property' }, { baseLoan, equityDraw }, row.year);
+    return assessment.lender.pass;
   }
 
   function bankConstraintAtPrice(row, price, depositSource, subtype) {
@@ -865,12 +986,12 @@ function BucketChart({ sim, globals, investments }) {
       yieldPct: globals.propertyYieldPct,
       subtype,
     };
-    const cap = borrowingCapacity(globals, decisionIps, decisionPpor, prospective, row.year);
-    const dtiRoom = cap.dtiRoom - totalNewDebt;
-    const servRoom = cap.servRoom - totalNewDebt;
-    return dtiRoom < servRoom
-      ? { key: 'dti', label: 'DTI cap', room: dtiRoom }
-      : { key: 'serviceability', label: 'serviceability', room: servRoom };
+    const assessment = assessScenarioMortgage(globals, decisionIps, decisionPpor, { ...prospective, type: 'property' }, { baseLoan, equityDraw }, row.year);
+    const lender = assessment.lender;
+    const reason = lender.reasons[0];
+    if (reason === 'dti') return { key: 'dti', label: 'ING DTI/LVR policy', room: lender.dtiCapacity - totalNewDebt };
+    if (reason === 'product-lvr') return { key: 'lvr', label: 'ING product LVR', room: lender.lvrCapacity - totalNewDebt };
+    return { key: 'serviceability', label: 'ING serviceability', room: lender.nsiCapacity - totalNewDebt };
   }
 
   function fundingLimitForRow(row, depositSource) {
@@ -898,14 +1019,18 @@ function BucketChart({ sim, globals, investments }) {
       yieldPct: globals.propertyYieldPct,
       subtype,
     };
-    const cap = borrowingCapacity(globals, decisionIps, decisionPpor, prospective, row.year);
+    const assessment = assessScenarioMortgage(globals, decisionIps, decisionPpor, { ...prospective, type: 'property' }, { baseLoan, equityDraw }, row.year);
+    const lender = assessment.lender;
 
     const limits = [
       depositSource === 'cash'
         ? { key: 'cash', label: 'cash deposit/buffer', room: usableCash - cashUsed }
         : { key: 'equity', label: 'usable equity', room: usableEquity - equityDraw },
-      { key: 'dti', label: 'DTI cap', room: cap.dtiRoom - totalNewDebt },
-      { key: 'serviceability', label: 'serviceability', room: cap.servRoom - totalNewDebt },
+      { key: 'dti', label: 'ING DTI/LVR policy', room: lender.dtiCapacity - totalNewDebt },
+      { key: 'lvr', label: 'ING product LVR', room: lender.lvrCapacity - totalNewDebt },
+      { key: 'serviceability', label: 'ING serviceability', room: lender.nsiCapacity - totalNewDebt },
+      { key: 'planning-dti', label: 'conservative planning DTI', room: (assessment.planning.conservativeDtiCap * lender.dtiIncomeAnnual - lender.ongoingDebt) - totalNewDebt },
+      { key: 'lmi', label: 'LMI amount or explicit waiver', room: assessment.planning.lmiCostIncluded ? Number.POSITIVE_INFINITY : -1 },
     ];
     return limits.reduce((tightest, limit) => limit.room < tightest.room ? limit : tightest, limits[0]);
   }
@@ -965,17 +1090,11 @@ function BucketChart({ sim, globals, investments }) {
       ...opt,
       bankMaxPrice: maxBankFeasiblePrice(row, opt.depositSource, opt.subtype),
       fundingMaxPrice: fundingLimitForRow(row, opt.depositSource),
-    })).map(opt => ({
-      ...opt,
-      maxPrice: Math.min(opt.bankMaxPrice, opt.fundingMaxPrice),
+      maxPrice: maxFeasiblePrice(row, opt.depositSource, opt.subtype),
     }));
 
     const best = options.reduce((a, b) => (b.maxPrice > a.maxPrice ? b : a), options[0] || { maxPrice: 0, depositSource: 'cash', subtype: 'established' });
-    const bankConstraint = bankConstraintAtPrice(row, Math.max(1, best.maxPrice || 0), best.depositSource, best.subtype);
-    const fundingConstraint = best.depositSource === 'equity'
-      ? { key: 'equity', label: 'usable equity' }
-      : { key: 'cash', label: 'cash deposit/buffer' };
-    const constraint = best.bankMaxPrice <= best.fundingMaxPrice ? bankConstraint : fundingConstraint;
+    const constraint = feasibilityConstraint(row, Math.max(1, best.maxPrice || 0), best.depositSource, best.subtype);
     return {
       maxPrice: best.maxPrice || 0,
       bankMaxPrice: best.bankMaxPrice || 0,
@@ -984,7 +1103,6 @@ function BucketChart({ sim, globals, investments }) {
       subtype: best.subtype,
       constraint: constraint?.label || 'unknown',
       constraintKey: constraint?.key || 'unknown',
-      debtRoom: Math.max(0, row.borrowingRoom || 0),
       usableCash: Math.max(0, (row.decisionCash ?? row.cash ?? 0) - minCashBuffer),
       usableEquity: usableEquityForRow(row),
     };
@@ -994,6 +1112,9 @@ function BucketChart({ sim, globals, investments }) {
     cash: '#60a5fa',
     equity: '#a78bfa',
     dti: '#fbbf24',
+    lvr: '#fb923c',
+    'planning-dti': '#f59e0b',
+    lmi: '#f97316',
     serviceability: '#f87171',
     unknown: '#4ade80',
   };
@@ -1138,12 +1259,12 @@ function BucketChart({ sim, globals, investments }) {
   `;
 }
 
-function YearTable({ sim }) {
+function YearTable({ sim, globals }) {
   return html`
     <div class="scroll">
       <table>
         <thead>
-          <tr><th>Year</th><th>Surplus</th><th>Cash</th><th>Stocks</th><th>IPs</th><th>IP val</th><th>IP CF</th><th>Debt</th><th>Net worth</th><th>Borrow room</th></tr>
+          <tr><th>Year</th><th>Surplus</th><th>Cash</th><th>Stocks</th><th>IPs</th><th>IP val</th><th>IP CF</th><th>Debt</th><th>Net worth</th><th>${(globals.serviceabilityMode || 'hybrid-ing') === 'legacy' ? 'Borrow room' : 'Legacy room estimate'}</th></tr>
         </thead>
         <tbody>
           ${sim.yearRows.map(r => html`
@@ -1250,6 +1371,16 @@ function TimelineInvestmentFunding({ step }) {
       </div>
     `;
   }
+  if (step.type === 'development') {
+    return html`
+      <div class="timeline-investment">
+        <${Metric} label="Project cost" value=${step.investment?.buildCost || 0} />
+        <${Metric} label="Value added" value=${step.investment?.valueAdded || 0} />
+        <${Metric} label="Annual rent added" value=${step.investment?.annualRentAdded || 0} />
+        <${Metric} label="Cash needed" value=${step.funding?.cashUsed || 0} tone=${step.funding?.cashUsed ? 'warn' : ''} />
+        <${Metric} label="Development loan" value=${step.funding?.developmentLoan || 0} tone="bad" />
+      </div>`;
+  }
 
   return html`
     <div class="timeline-investment">
@@ -1257,6 +1388,26 @@ function TimelineInvestmentFunding({ step }) {
       <${Metric} label="Cash needed" value=${step.funding?.cashUsed || 0} tone=${step.funding?.cashUsed ? 'warn' : ''} />
       <${Metric} label="Equity draw" value=${step.funding?.equityDraw || 0} tone=${step.funding?.equityDraw ? 'warn' : ''} />
       <${Metric} label="Total funded" value=${step.funding?.totalRequired || 0} />
+    </div>
+  `;
+}
+
+function MortgageAssessmentSummary({ assessment }) {
+  if (!assessment) return null;
+  const lender = assessment.lender;
+  const reasons = [...(lender.reasons || []), ...(assessment.planning?.reasons || [])];
+  return html`
+    <div class="timeline-section">
+      <div class="timeline-section-title">Mortgage assessment · ${assessment.policyId}</div>
+      <div class="timeline-metrics">
+        <div><div class="k">Decision</div><div class="v" style=${{color:assessment.pass?'var(--good)':'var(--bad)'}}>${assessment.pass ? 'PASS' : 'DECLINED'}</div></div>
+        ${lender.dti != null && html`<div><div class="k">DTI</div><div class="v">${lender.dti.toFixed(2)}×</div></div>`}
+        ${lender.maxLvr != null && html`<div><div class="k">Max security LVR</div><div class="v">${(lender.maxLvr*100).toFixed(1)}%</div></div>`}
+        ${lender.proposedCommitmentsMonthly != null && html`<div><div class="k">Assessed repayments</div><div class="v">${fmt(lender.proposedCommitmentsMonthly)}/mo</div></div>`}
+        ${lender.remainingDisposableIncomeMonthly != null && html`<div><div class="k">Remaining disposable</div><div class="v">${fmt(lender.remainingDisposableIncomeMonthly)}/mo</div></div>`}
+        ${lender.constrainedMaximum != null && html`<div><div class="k">Constrained maximum</div><div class="v">${fmt(lender.constrainedMaximum)}</div></div>`}
+      </div>
+      ${reasons.length ? html`<div class="muted" style="color:var(--warn);margin-top:6px">Reasons: ${reasons.join(', ')}</div>` : null}
     </div>
   `;
 }
@@ -1283,9 +1434,9 @@ function InvestmentTimeline({ sim }) {
           <div class="timeline-head">
             <div>
               <div class="timeline-title">${step.year} · ${step.name}</div>
-              <div class="muted">${step.type === 'property' ? `${step.subtype || 'property'} property` : 'stock / ETF purchase'}${step.skipped ? ' · skipped in strict mode' : ''}</div>
+              <div class="muted">${step.type === 'property' ? `${step.subtype || 'property'} property` : step.type === 'development' ? 'second dwelling development' : 'stock / ETF purchase'}${step.skipped ? ' · not executed' : ''}</div>
             </div>
-            <span class="pill ${step.type}">${step.type === 'property' ? 'PROPERTY' : 'STOCK'}</span>
+            <span class="pill ${step.type}">${step.type === 'property' ? 'PROPERTY' : step.type === 'development' ? 'DEVELOP' : 'STOCK'}</span>
           </div>
 
           <div class="timeline-section">
@@ -1297,6 +1448,8 @@ function InvestmentTimeline({ sim }) {
             <div class="timeline-section-title">Investment funding required</div>
             <${TimelineInvestmentFunding} step=${step} />
           </div>
+
+          <${MortgageAssessmentSummary} assessment=${step.mortgageAssessment} />
 
           <div class="timeline-section">
             <div class="timeline-section-title">After investment</div>
@@ -1318,9 +1471,14 @@ function InvestmentTimeline({ sim }) {
 function RightPanel({ investments, addInvestment, updateInvestment, removeInvestment, globals, sim }) {
   const [form, setForm] = useState({
     type: 'property', subtype: 'new', depositSource: 'cash', cashFundingPct: 100,
-    owner: 'primary', primaryOwnershipPct: 100,
+    owner: 'joint', primaryOwnershipPct: 50,
     name: '', year: 2027, price: 700000,
     depositPct: 20, yieldPct: 4.0, growthMode: 'auto', growthPct: 4.0, interestPct: globals.interestRatePct ?? 6.3,
+    postcode: globals.defaultInvestmentPostcode || globals.householdPostcode || '2762', loanTermYears: 30, repaymentType: 'PI', ioMonths: 0,
+    additionalPurchaseCosts: 0, lmiAmount: 0, lmiWaived: false,
+    developable: false, targetId: '', buildCost: globals.development?.buildCost ?? 328000,
+    valueAdded: globals.development?.valueAdded ?? 295200, annualRentAdded: globals.development?.annualRentAdded ?? 28600,
+    annualCostsAdded: globals.development?.annualCostsAdded ?? 5720,
     ...phasedDefaults(),
     amount: 50000,
   });
@@ -1328,7 +1486,7 @@ function RightPanel({ investments, addInvestment, updateInvestment, removeInvest
   const setF = (k, v) => setForm({ ...form, [k]: v });
 
   const ownerPayload = (value) => ({
-    owner: value.owner || 'primary',
+    owner: value.owner || 'joint',
     primaryOwnershipPct: value.owner === 'partner' ? 0 : value.owner === 'joint' ? 50 : +(value.primaryOwnershipPct ?? 100),
   });
 
@@ -1344,6 +1502,20 @@ function RightPanel({ investments, addInvestment, updateInvestment, removeInvest
         depositPct: +form.depositPct, yieldPct: +form.yieldPct,
         ...ownerPayload(form),
         ...buildGrowthPayload(form), interestPct: +form.interestPct,
+        postcode: form.postcode, loanTermYears: +form.loanTermYears,
+        repaymentType: form.repaymentType, ioMonths: +form.ioMonths,
+        additionalPurchaseCosts: +form.additionalPurchaseCosts,
+        lmiAmount: +form.lmiAmount, lmiWaived: !!form.lmiWaived,
+        developable: !!form.developable,
+      });
+    } else if (form.type === 'development') {
+      addInvestment({
+        type: 'development', targetId: form.targetId,
+        name: form.name || `Second dwelling ${form.year}`,
+        year: +form.year, depositSource: form.depositSource,
+        cashFundingPct: fundingCashPct(form), buildCost: +form.buildCost,
+        valueAdded: +form.valueAdded, annualRentAdded: +form.annualRentAdded,
+        annualCostsAdded: +form.annualCostsAdded,
       });
     } else {
       addInvestment({
@@ -1365,6 +1537,7 @@ function RightPanel({ investments, addInvestment, updateInvestment, removeInvest
         <select value=${form.type} onChange=${e=>setF('type', e.target.value)}>
           <option value="property">Investment property</option>
           <option value="stock">Stock / ETF purchase</option>
+          <option value="development">Second dwelling on existing land-rich property</option>
         </select>
         ${form.type === 'property' && html`
           <label>Property subtype</label>
@@ -1374,15 +1547,15 @@ function RightPanel({ investments, addInvestment, updateInvestment, removeInvest
           </select>
           <${FundingEditor} value=${form} setValue=${setF} />
         `}
-        ${form.type === 'stock' && html`<${FundingEditor} value=${form} setValue=${setF} />`}
-        <label>Owner</label>
+        ${(form.type === 'stock' || form.type === 'development') && html`<${FundingEditor} value=${form} setValue=${setF} />`}
+        ${form.type !== 'development' && html`<label>Owner</label>
         <select value=${form.owner} onChange=${e=>setForm({ ...form, owner: e.target.value, primaryOwnershipPct: e.target.value === 'partner' ? 0 : e.target.value === 'joint' ? 50 : form.primaryOwnershipPct })}>
           <option value="primary">You / primary earner</option>
           <option value="partner">Wife / partner</option>
           <option value="joint">Joint 50/50</option>
           <option value="custom">Custom split</option>
         </select>
-        ${form.owner === 'custom' && html`<${NumField} label="Your ownership %" value=${form.primaryOwnershipPct} step=${5} onChange=${v=>setF('primaryOwnershipPct',v)} />`}
+        ${form.owner === 'custom' && html`<${NumField} label="Your ownership %" value=${form.primaryOwnershipPct} step=${5} onChange=${v=>setF('primaryOwnershipPct',v)} />`}`}
         <label>Name</label>
         <input type="text" value=${form.name} placeholder=${form.type==='property'?'e.g. Beveridge H&L':'e.g. VAS top-up'}
           onInput=${e=>setF('name', e.target.value)} />
@@ -1400,7 +1573,37 @@ function RightPanel({ investments, addInvestment, updateInvestment, removeInvest
             <${NumField} label="Yield %" value=${form.yieldPct} step=${0.1} onChange=${v=>setF('yieldPct',v)} />
             <${NumField} label="Interest rate %" value=${form.interestPct} step=${0.1} onChange=${v=>setF('interestPct',v)} />
           </div>
+          <div class="row">
+            <div><label>Property postcode</label><input type="text" inputmode="numeric" maxlength="4" value=${form.postcode} onInput=${e=>setF('postcode',e.target.value.replace(/\D/g,'').slice(0,4))} /></div>
+            <${NumField} label="Loan term" suffix="years" value=${form.loanTermYears} step=${1} onChange=${v=>setF('loanTermYears',v)} />
+          </div>
+          <label>Repayment type</label>
+          <select value=${form.repaymentType} onChange=${e=>setF('repaymentType',e.target.value)}>
+            <option value="PI">Principal & interest</option>
+            <option value="IO">Interest only, assessed over remaining P&I term</option>
+          </select>
+          ${form.repaymentType === 'IO' && html`<${NumField} label="Interest-only period" suffix="months" value=${form.ioMonths} step=${12} onChange=${v=>setF('ioMonths',v)} />`}
+          <div class="row">
+            <${NumField} label="Additional acquisition costs" suffix="$" value=${form.additionalPurchaseCosts} step=${1000} onChange=${v=>setF('additionalPurchaseCosts',v)} />
+            <${NumField} label="LMI amount" suffix="$" value=${form.lmiAmount} step=${1000} onChange=${v=>setF('lmiAmount',v)} />
+          </div>
+          <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" checked=${!!form.lmiWaived} onChange=${e=>setF('lmiWaived',e.target.checked)} />LMI explicitly waived</label>
+          <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" checked=${!!form.developable} onChange=${e=>setF('developable',e.target.checked)} />Land/property can support a second dwelling</label>
           <${GrowthEditor} value=${form} setValue=${setF} subtype=${form.subtype} price=${form.price} year=${form.year} globals=${globals} />
+        ` : form.type === 'development' ? html`
+          <label>Target land-rich property</label>
+          <select value=${form.targetId} onChange=${e=>setF('targetId',e.target.value)}>
+            <option value="">Select property</option>
+            ${investments.filter(inv=>inv.type==='property' && inv.developable).map(inv=>html`<option value=${inv.id}>${inv.name} (${inv.year})</option>`)}
+          </select>
+          <div class="row">
+            <${NumField} label="Total project cost" value=${form.buildCost} step=${5000} onChange=${v=>setF('buildCost',v)} />
+            <${NumField} label="Completed value added" value=${form.valueAdded} step=${5000} onChange=${v=>setF('valueAdded',v)} />
+          </div>
+          <div class="row">
+            <${NumField} label="Annual rent added" value=${form.annualRentAdded} step=${500} onChange=${v=>setF('annualRentAdded',v)} />
+            <${NumField} label="Annual costs added" value=${form.annualCostsAdded} step=${500} onChange=${v=>setF('annualCostsAdded',v)} />
+          </div>
         ` : html`
           <${NumField} label="Amount" value=${form.amount} step=${1000} onChange=${v=>setF('amount',v)} />
         `}
@@ -1414,7 +1617,7 @@ function RightPanel({ investments, addInvestment, updateInvestment, removeInvest
             <div class="investment ${inv.type}">
               <div class="hdr">
                 <div>
-                  <span class="pill ${inv.type}">${inv.type==='property'?(inv.subtype==='new'?'PROP-NEW':'PROP-EST'):'STOCK'}</span>
+                  <span class="pill ${inv.type}">${inv.type==='property'?(inv.subtype==='new'?'PROP-NEW':'PROP-EST'):inv.type==='development'?'DEVELOP':'STOCK'}</span>
                   <strong style="margin-left:6px">${inv.name}</strong>
                 </div>
                 <button class="danger" onClick=${()=>removeInvestment(inv.id)}>✕</button>
@@ -1427,11 +1630,17 @@ function RightPanel({ investments, addInvestment, updateInvestment, removeInvest
                   <div>Yield: ${inv.yieldPct}%</div>
                   <div>Growth: ${growthSummaryForInvestment(inv, globals)}</div>
                   <div>Rate: ${inv.interestPct}%</div>
+                ` : inv.type==='development' ? html`
+                  <div>Target: <strong style="color:var(--text)">${investments.find(item=>item.id===inv.targetId)?.name || inv.targetId}</strong></div>
+                  <div>Cost: ${fmt(inv.buildCost)}</div>
+                  <div>Value added: ${fmt(inv.valueAdded)}</div>
+                  <div>Rent added: ${fmt(inv.annualRentAdded)}/yr</div>
+                  <div>Funding: ${fundingLabel(inv)}</div>
                 ` : html`
                   <div>Amount: <strong style="color:var(--text)">${fmt(inv.amount)}</strong></div>
                   <div>Funding: ${fundingLabel(inv)}</div>
                 `}
-                <div>Owner: ${inv.primaryOwnershipPct ?? (inv.owner === 'partner' ? 0 : inv.owner === 'joint' ? 50 : 100)}% you</div>
+                ${inv.type !== 'development' && html`<div>Owner: ${inv.primaryOwnershipPct ?? (inv.owner === 'partner' ? 0 : inv.owner === 'joint' ? 50 : 100)}% you</div>`}
               </div>
               ${inv.type==='property' && html`<${PropertyFundingBreakdown} investment=${inv} globals=${globals} compact=${true} />`}
               ${inv.type==='property' && html`<${FeasibilityBadge} inv=${inv} sim=${sim} globals=${globals} />`}
@@ -1472,6 +1681,21 @@ function RightPanel({ investments, addInvestment, updateInvestment, removeInvest
                       <${NumField} label="Yield %" value=${inv.yieldPct} step=${0.1} onChange=${v=>updateInvestment(inv.id,{yieldPct:v})} />
                       <${NumField} label="Interest %" value=${inv.interestPct} step=${0.1} onChange=${v=>updateInvestment(inv.id,{interestPct:v})} />
                     </div>
+                    <div class="row">
+                      <div><label>Property postcode</label><input type="text" inputmode="numeric" maxlength="4" value=${inv.postcode || globals.defaultInvestmentPostcode || globals.householdPostcode || ''} onInput=${e=>updateInvestment(inv.id,{postcode:e.target.value.replace(/\D/g,'').slice(0,4)})} /></div>
+                      <${NumField} label="Loan term" suffix="years" value=${inv.loanTermYears || 30} step=${1} onChange=${v=>updateInvestment(inv.id,{loanTermYears:v})} />
+                    </div>
+                    <label>Repayment type</label>
+                    <select value=${inv.repaymentType || 'PI'} onChange=${e=>updateInvestment(inv.id,{repaymentType:e.target.value})}>
+                      <option value="PI">Principal & interest</option>
+                      <option value="IO">Interest only</option>
+                    </select>
+                    ${(inv.repaymentType || 'PI') === 'IO' && html`<${NumField} label="Interest-only period" suffix="months" value=${inv.ioMonths || 0} step=${12} onChange=${v=>updateInvestment(inv.id,{ioMonths:v})} />`}
+                    <div class="row">
+                      <${NumField} label="Additional acquisition costs" suffix="$" value=${inv.additionalPurchaseCosts || 0} step=${1000} onChange=${v=>updateInvestment(inv.id,{additionalPurchaseCosts:v})} />
+                      <${NumField} label="LMI amount" suffix="$" value=${inv.lmiAmount || 0} step=${1000} onChange=${v=>updateInvestment(inv.id,{lmiAmount:v})} />
+                    </div>
+                    <label style="display:flex;align-items:center;gap:6px"><input type="checkbox" checked=${!!inv.lmiWaived} onChange=${e=>updateInvestment(inv.id,{lmiWaived:e.target.checked})} />LMI explicitly waived</label>
                     <${GrowthEditor}
                       value=${{ ...phasedDefaults(inv.growthSchedule), ...inv, growthMode: investmentGrowthMode(inv) }}
                       setValue=${(k, v) => {
