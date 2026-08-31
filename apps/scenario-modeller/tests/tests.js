@@ -656,6 +656,13 @@ test('Seeded optimiser preserves its forced initial action', () => {
   eq(result.best.plan.length, 2);
   eq(result.config.initialPlans[0][0].year, 2027);
 });
+test('Minimum property constraint lets optimiser choose the additional property', () => {
+  const forced = { id: 'forced-property', name: 'Forced property', type: 'property', subtype: 'established', year: 2027, price: 500000, depositPct: 20, depositSource: 'cash', cashFundingPct: 100, yieldPct: 4, growthMode: 'fixed', growthPct: 4, interestPct: 6.3, owner: 'joint', primaryOwnershipPct: 50 };
+  const cfg = parseArgs(['--max-buys','2','--min-properties','2','--time-limit-minutes','1','--asset-types','property','--min-price','500000','--max-price','500000','--step-price','100000','--funding-step-pct','100','--deposit-pcts','20','--ownership-pcts','50','--property-profiles','balanced','--start-year','2035','--end-year','2035']);
+  const result = optimise(G, cfg, { initialPlan: [forced] });
+  eq(result.best.plan.filter(action => action.type === 'property').length, 2);
+  eq(result.best.plan[1].year, 2035);
+});
 
 section('Deterministic & no NaN');
 test('All numeric fields are finite for baseline run', () => {

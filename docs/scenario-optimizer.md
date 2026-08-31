@@ -105,6 +105,8 @@ Use `--exact` only on a deliberately small grid. All range values, years and ste
 - Use `hybrid-ing`, the ING 36.2.2/config 118 mortgage assessment plus the model's planning safeguards, for decision scenarios.
 - The default combined credit card limit is $10,000.
 - `npm run optimize:forced-2027` reproduces the constrained run with a $700,000 property in 2027, $650 weekly starting rent, 5% fixed growth, and no salary for Ria during 2028 only.
+- `--min-properties N` requires the returned plan to contain at least `N` property purchases without fixing their timing or structure.
+- `npm run optimize:10-actions` and `npm run optimize:10-actions:two-properties` reproduce the matched up-to-10-action comparison.
 
 ## Interest-rate stress reminder
 

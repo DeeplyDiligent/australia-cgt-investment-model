@@ -7,6 +7,8 @@
     "test": "node tests/tests.js",
     "serve": "python -m http.server 8765",
     "optimize": "node scripts/optimize_net_worth.js",
-    "optimize:forced-2027": "node scripts/run_forced_2027_property.js"
+    "optimize:forced-2027": "node scripts/run_forced_2027_property.js",
+    "optimize:10-actions": "node scripts/run_10_action_comparison.js",
+    "optimize:10-actions:two-properties": "node scripts/run_10_action_comparison.js --require-two-properties"
   }
 }

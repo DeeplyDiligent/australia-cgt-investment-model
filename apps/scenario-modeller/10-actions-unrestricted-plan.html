@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>10-action unrestricted plan</title>
+<p>Opening the unrestricted 10-action comparison result...</p>
+<script>
+fetch('./artifacts/optimizer_10_actions_unrestricted_latest.json', { cache: 'no-store' })
+  .then(response => { if (!response.ok) throw new Error(`HTTP ${response.status}`); return response.json(); })
+  .then(result => { const saved = new URL(result.scenarioUrl); location.replace(`./scenario_modeller.html${saved.search}`); })
+  .catch(error => { document.querySelector('p').textContent = `Could not load the saved plan: ${error.message}`; });
+</script>

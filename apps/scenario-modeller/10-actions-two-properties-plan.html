@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>10-action two-property plan</title>
+<p>Opening the 10-action result requiring two properties...</p>
+<script>
+fetch('./artifacts/optimizer_10_actions_two_properties_latest.json', { cache: 'no-store' })
+  .then(response => { if (!response.ok) throw new Error(`HTTP ${response.status}`); return response.json(); })
+  .then(result => { const saved = new URL(result.scenarioUrl); location.replace(`./scenario_modeller.html${saved.search}`); })
+  .catch(error => { document.querySelector('p').textContent = `Could not load the saved plan: ${error.message}`; });
+</script>

@@ -8,6 +8,7 @@ const OWNER_PRESETS = [50, 100, 0];
 export function parseArgs(argv) {
   const out = {
     maxBuys: 6,
+    minProperties: 0,
     beamWidth: 120,
     candidateLimit: 2400,
     actionsPerState: 1500,
@@ -38,7 +39,7 @@ export function parseArgs(argv) {
   };
 
   const valueKeys = {
-    '--max-buys': 'maxBuys', '--beam': 'beamWidth', '--candidate-limit': 'candidateLimit',
+    '--max-buys': 'maxBuys', '--min-properties': 'minProperties', '--beam': 'beamWidth', '--candidate-limit': 'candidateLimit',
     '--max-evaluations': 'maxEvaluations', '--time-limit-minutes': 'timeLimitMinutes',
     '--actions-per-state': 'actionsPerState',
     '--min-price': 'minPrice', '--max-price': 'maxPrice', '--step-price': 'stepPrice',
@@ -49,7 +50,7 @@ export function parseArgs(argv) {
     '--property-profiles': 'propertyProfiles', '--development-wait-years': 'developmentWaitYears',
     '--min-cash-buffer': 'minCashBuffer', '--best-json': 'bestJson', '--best-jsonl': 'bestJsonl',
   };
-  const numericKeys = new Set(['maxBuys','beamWidth','candidateLimit','actionsPerState','maxEvaluations','timeLimitMinutes','minPrice','maxPrice','stepPrice','minStockAmount','maxStockAmount','stockStep','fundingStepPct','startYear','endYear','minCashBuffer']);
+  const numericKeys = new Set(['maxBuys','minProperties','beamWidth','candidateLimit','actionsPerState','maxEvaluations','timeLimitMinutes','minPrice','maxPrice','stepPrice','minStockAmount','maxStockAmount','stockStep','fundingStepPct','startYear','endYear','minCashBuffer']);
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--one-per-year') out.onePerYear = true;
@@ -77,11 +78,12 @@ function csvStrings(text) {
 }
 
 export function validateConfig(cfg) {
-  for (const key of ['maxBuys','beamWidth','candidateLimit','actionsPerState','timeLimitMinutes','minPrice','maxPrice','stepPrice','minStockAmount','maxStockAmount','stockStep','fundingStepPct','startYear','endYear','minCashBuffer']) {
+  for (const key of ['maxBuys','minProperties','beamWidth','candidateLimit','actionsPerState','timeLimitMinutes','minPrice','maxPrice','stepPrice','minStockAmount','maxStockAmount','stockStep','fundingStepPct','startYear','endYear','minCashBuffer']) {
     if (!Number.isFinite(cfg[key])) throw new Error(`${key} must be finite`);
   }
   if (cfg.maxEvaluations != null && (!Number.isFinite(cfg.maxEvaluations) || cfg.maxEvaluations <= 0)) throw new Error('maxEvaluations must be positive');
   if (cfg.maxBuys < 0 || cfg.beamWidth <= 0 || cfg.candidateLimit <= 0 || cfg.actionsPerState <= 0 || cfg.timeLimitMinutes <= 0) throw new Error('search limits must be positive');
+  if (cfg.minProperties < 0 || !Number.isInteger(cfg.minProperties) || cfg.minProperties > cfg.maxBuys) throw new Error('minProperties must be an integer between 0 and maxBuys');
   if (cfg.stepPrice <= 0 || cfg.stockStep <= 0 || cfg.fundingStepPct <= 0) throw new Error('grid steps must be positive');
   if (cfg.minPrice > cfg.maxPrice || cfg.minStockAmount > cfg.maxStockAmount || cfg.startYear > cfg.endYear) throw new Error('minimum cannot exceed maximum');
   if (cfg.startYear < START_YEAR || cfg.endYear > END_YEAR) throw new Error(`years must be inside ${START_YEAR}-${END_YEAR}`);
@@ -247,6 +249,10 @@ function candidateBetter(a, b) {
   if (a.minimumCash !== b.minimumCash) return a.minimumCash > b.minimumCash;
   if (a.finalDebt !== b.finalDebt) return a.finalDebt < b.finalDebt;
   return planSignature(a.plan) < planSignature(b.plan);
+}
+
+function candidateMeetsRequirements(candidate, cfg) {
+  return candidate.plan.filter(action => action.type === 'property').length >= cfg.minProperties;
 }
 
 function cohortKey(candidate) {
@@ -446,7 +452,7 @@ export function optimise(globals, cfg, options = {}) {
     states.push(candidateFrom(plan,result,nextYear,''));
   }
   if (!states.length) throw new Error(`all initial plans are infeasible: ${rejectedInitialPlans.flatMap(item=>item.warnings.map(warning=>warning.warning)).join('; ') || 'investment skipped'}`);
-  let best=states.reduce((winner,candidate)=>candidateBetter(candidate,winner)?candidate:winner,null), evaluations=0, stoppedEarly=false, stopReason='search-exhausted', complete=true;
+  let best=states.filter(candidate=>candidateMeetsRequirements(candidate,cfg)).reduce((winner,candidate)=>candidateBetter(candidate,winner)?candidate:winner,null), evaluations=0, stoppedEarly=false, stopReason='search-exhausted', complete=true;
   const seenPlans=new Set(initialPlans.map(planSignature));
   const shallowestStateDepth = new Map(states.map(state=>[state.stateKey,lockedActionCount]));
   const outputConfig = { ...cfg, initialPlans: initialPlans.map(publicPlan), rejectedInitialPlans };
@@ -458,6 +464,7 @@ export function optimise(globals, cfg, options = {}) {
     return false;
   };
   const recordBest=(depth,kind='new-best')=>{
+    if(!best)return;
     const event={kind,depth,evaluations,foundAt:new Date().toISOString(),elapsedSeconds:(performance.now()-started)/1000,complete:false,exact:false,exactRequested:cfg.exact,stopReason:null,config:outputConfig,globals,best:bestSummary(best),scenario:scenarioPayload(globals,best.plan),scenarioUrl:scenarioUrl(globals,best.plan)};
     appendProgress(cfg,event);writeProgress(cfg,event);
   };
@@ -482,7 +489,7 @@ export function optimise(globals, cfg, options = {}) {
           shallowestStateDepth.set(candidate.stateKey, plan.length);
         }
         generated.push(candidate);
-        if(candidateBetter(candidate,best)){best=candidate;recordBest(depth);}
+        if(candidateMeetsRequirements(candidate,cfg)&&candidateBetter(candidate,best)){best=candidate;recordBest(depth);}
       }
       if(stoppedEarly)break;
     }
@@ -495,7 +502,7 @@ export function optimise(globals, cfg, options = {}) {
 
   // Anytime local refinement uses otherwise-idle budget and smaller half-steps around the best plans.
   if(!cfg.exact&&!shouldStop()){
-    let seeds=diverseSelect([best,...states],Math.min(20,states.length+1));
+    let seeds=diverseSelect([...(best?[best]:[]),...states],Math.min(20,states.length+(best?1:0)));
     for(let round=0;round<3&&!shouldStop();round++){
       const improved=[];
       for(const seed of seeds){for(const plan of localMutations(seed.plan,cfg,lockedActionCount)){
@@ -503,13 +510,14 @@ export function optimise(globals, cfg, options = {}) {
         const signature=planSignature(plan);if(seenPlans.has(signature))continue;seenPlans.add(signature);
         const result=evaluatePlan(globals,plan);evaluations++;if(!result.feasible)continue;
         const candidate=candidateFrom(plan,result,seed.lastYear,seed.lastActionKey);improved.push(candidate);
-        if(candidateBetter(candidate,best)){best=candidate;recordBest(best.plan.length,'refinement');}
+        if(candidateMeetsRequirements(candidate,cfg)&&candidateBetter(candidate,best)){best=candidate;recordBest(best.plan.length,'refinement');}
       }if(stoppedEarly)break;}
       if(!improved.length)break;seeds=diverseSelect(improved,Math.min(20,improved.length));
     }
   }
 
   if(stoppedEarly)complete=false;
+  if(!best)throw new Error(`no feasible plan met minProperties=${cfg.minProperties}`);
   const elapsedSeconds=(performance.now()-started)/1000;
   const payload={updatedAt:new Date().toISOString(),evaluations,elapsedSeconds,complete,exact:cfg.exact&&complete,stopReason:complete?'search-exhausted':stopReason,config:outputConfig,globals,best:bestSummary(best),scenario:scenarioPayload(globals,best.plan),scenarioUrl:scenarioUrl(globals,best.plan)};
   writeProgress(cfg,payload);
