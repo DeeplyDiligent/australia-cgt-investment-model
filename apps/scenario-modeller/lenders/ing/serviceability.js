@@ -228,7 +228,7 @@ export function evaluateIngServiceability(application, policy = ING_POLICY) {
   let livingExpenseMonthly = 0;
   for (const household of households) {
     const members = household.members?.length ? household.members : applicants.map((_, i) => i);
-    const memberHemIncome = members.reduce((sum, index) => sum + (applicantResults[index]?.hemIncomeAnnual || 0), 0);
+    const memberHemIncome = Math.max(0, members.reduce((sum, index) => sum + (applicantResults[index]?.hemIncomeAnnual || 0), 0));
     const hem = ingHemMonthly({ annualHemIncome: memberHemIncome, applicantCount: members.length, dependants: household.dependants || 0, postcode: household.postcode });
     const declaredNonDiscretionary = finite(household.declaredNonDiscretionaryMonthly, 'household.declaredNonDiscretionaryMonthly', { optional: true });
     const discretionary = finite(household.declaredDiscretionaryMonthly, 'household.declaredDiscretionaryMonthly', { optional: true });

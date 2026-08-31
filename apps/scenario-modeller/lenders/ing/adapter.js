@@ -28,13 +28,18 @@ function incomeFactor(globals, year) {
   return Math.pow(1 + (globals.incomeGrowthPct || 0) / 100, Math.max(0, year - 2026));
 }
 
+function applicantIncome(globals, key, ceasesYearKey, year, factor) {
+  if (globals[ceasesYearKey] != null && year >= Number(globals[ceasesYearKey])) return 0;
+  return (globals[key] || 0) * factor;
+}
+
 export function buildIngApplication({ globals, existingIps = [], ppor, mortgage, year = 2026 }) {
   const factor = incomeFactor(globals, year);
   const postcode = String(globals.householdPostcode || '2762').padStart(4, '0');
   const applicants = [
     {
       id: 'primary',
-      incomeItems: [{ category: 'payg', annualAmount: (globals.grossIncome || 0) * factor }],
+      incomeItems: [{ category: 'payg', annualAmount: applicantIncome(globals, 'grossIncome', 'primaryIncomeCeasesYear', year, factor) }],
       hasHelpDebt: !!globals.primaryHasHelpDebt,
       helpBalance: globals.primaryHelpBalance || 0,
       declaredHelpRepaymentAnnual: globals.primaryHelpRepaymentAnnual || 0,
@@ -43,7 +48,7 @@ export function buildIngApplication({ globals, existingIps = [], ppor, mortgage,
   if ((globals.partnerGrossIncome || 0) > 0) {
     applicants.push({
       id: 'partner',
-      incomeItems: [{ category: 'payg', annualAmount: (globals.partnerGrossIncome || 0) * factor }],
+      incomeItems: [{ category: 'payg', annualAmount: applicantIncome(globals, 'partnerGrossIncome', 'partnerIncomeCeasesYear', year, factor) }],
       hasHelpDebt: globals.partnerHasHelpDebt ?? ((globals.hecsAnnual || 0) > 0),
       helpBalance: globals.partnerHelpBalance || 0,
       declaredHelpRepaymentAnnual: globals.partnerHelpRepaymentAnnual ?? 0,

@@ -31,6 +31,8 @@ export const DEFAULT_GLOBALS = {
   grossIncome: 200000,          // primary earner pre-tax
   partnerGrossIncome: 67000,    // partner pre-tax (set to 0 for single)
   incomeGrowthPct: 2.5,         // annual wage/income uplift used for future borrowing capacity
+  primaryIncomeCeasesYear: null,
+  partnerIncomeCeasesYear: null,
   marginalTaxRate: 0.47,        // legacy fallback for old scenarios without ownership details
   primaryMarginalTaxRate: 0.47,
   partnerMarginalTaxRate: 0.30,
@@ -82,6 +84,7 @@ export const DEFAULT_GLOBALS = {
   },
   serviceabilityBufferAnnual: 0,
   minCashBuffer: 88000,         // cash reserve that cannot be used for new purchases
+  cashBufferInflationPct: 0,
   dtiCap: 6.0,
   depositPct: 20,
   stampDutyPct: 5.5,
@@ -144,13 +147,25 @@ export function incomeFactorForYear(g, year = START_YEAR) {
   const growth = (g.incomeGrowthPct ?? 0) / 100;
   return Math.pow(1 + growth, Math.max(0, year - START_YEAR));
 }
+export function primaryGrossIncomeForYear(g, year = START_YEAR) {
+  if (g.primaryIncomeCeasesYear != null && year >= Number(g.primaryIncomeCeasesYear)) return 0;
+  return (g.grossIncome || 0) * incomeFactorForYear(g, year);
+}
+export function partnerGrossIncomeForYear(g, year = START_YEAR) {
+  if (g.partnerIncomeCeasesYear != null && year >= Number(g.partnerIncomeCeasesYear)) return 0;
+  return (g.partnerGrossIncome || 0) * incomeFactorForYear(g, year);
+}
 export function householdGross(g, year = START_YEAR) {
-  const factor = incomeFactorForYear(g, year);
-  return ((g.grossIncome || 0) + (g.partnerGrossIncome || 0)) * factor;
+  return primaryGrossIncomeForYear(g, year) + partnerGrossIncomeForYear(g, year);
 }
 export function householdNet(g, year = START_YEAR) {
-  const factor = incomeFactorForYear(g, year);
-  return afterTaxIncome((g.grossIncome || 0) * factor) + afterTaxIncome((g.partnerGrossIncome || 0) * factor);
+  return afterTaxIncome(primaryGrossIncomeForYear(g, year)) + afterTaxIncome(partnerGrossIncomeForYear(g, year));
+}
+
+export function cashBufferForYear(globals, year = START_YEAR) {
+  const base = Math.max(0, Number(globals.minCashBuffer) || 0);
+  const inflation = (Number(globals.cashBufferInflationPct) || 0) / 100;
+  return base * Math.pow(1 + inflation, Math.max(0, year - START_YEAR));
 }
 
 export function growthSchedulePhase(years, pct) {
@@ -195,9 +210,13 @@ export function ownershipPrimaryPct(investment) {
   return 100;
 }
 
-export function investmentTaxRate(investment, globals = DEFAULT_GLOBALS) {
-  const primaryRate = globals.primaryMarginalTaxRate ?? globals.marginalTaxRate ?? 0;
-  const partnerRate = globals.partnerMarginalTaxRate ?? globals.marginalTaxRate ?? 0;
+export function investmentTaxRate(investment, globals = DEFAULT_GLOBALS, year = START_YEAR) {
+  const primaryRate = globals.primaryIncomeCeasesYear != null && year >= Number(globals.primaryIncomeCeasesYear)
+    ? 0
+    : globals.primaryMarginalTaxRate ?? globals.marginalTaxRate ?? 0;
+  const partnerRate = globals.partnerIncomeCeasesYear != null && year >= Number(globals.partnerIncomeCeasesYear)
+    ? 0
+    : globals.partnerMarginalTaxRate ?? globals.marginalTaxRate ?? 0;
   const primaryShare = ownershipPrimaryPct(investment) / 100;
   return primaryShare * primaryRate + (1 - primaryShare) * partnerRate;
 }
@@ -209,18 +228,21 @@ function scaleDeductibleDebtLots(lots, maxTotal) {
   return lots.map(lot => ({ ...lot, amount: lot.amount * scale })).filter(lot => lot.amount > 0);
 }
 
-function deductibleDebtTaxBenefit(lots, loanRate, deductibleInterestBase) {
+function deductibleDebtTaxBenefit(lots, loanRate, deductibleInterestBase, globals, year) {
   const total = lots.reduce((sum, lot) => sum + lot.amount, 0);
   if (total <= 0 || deductibleInterestBase <= 0) return 0;
   return lots.reduce((sum, lot) => {
     const interest = deductibleInterestBase * (lot.amount / total) * loanRate;
-    return sum + interest * lot.taxRate;
+    const taxRate = lot.primaryOwnershipPct == null
+      ? lot.taxRate
+      : investmentTaxRate({ primaryOwnershipPct: lot.primaryOwnershipPct }, globals, year);
+    return sum + interest * taxRate;
   }, 0);
 }
 
 function addDeductibleDebtLot(lots, amount, investment, globals) {
   if (!amount || amount <= 0) return lots;
-  return [...lots, { amount, taxRate: investmentTaxRate(investment, globals) }];
+  return [...lots, { amount, primaryOwnershipPct: ownershipPrimaryPct(investment) }];
 }
 
 export function defaultRentGrowthScheduleForProperty(subtype, globals = DEFAULT_GLOBALS) {
@@ -384,11 +406,11 @@ export function borrowingCapacity(g, existingIps, ppor, prospective = null, year
       if (!negGearAllowed) continue;
       const rent = annualRentForProperty(p, g);
       const loss = p.loan*interestRate + p.value*holdingRate - rent;
-      if (loss > 0) negGearAddBack += loss * investmentTaxRate(p, g);
+      if (loss > 0) negGearAddBack += loss * investmentTaxRate(p, g, year);
     }
     if (prospective && prospective.subtype === 'new') {
       const loss = prospLoan*interestRate + prospective.price*holdingRate - prospectiveRent;
-      if (loss > 0) negGearAddBack += loss * investmentTaxRate(prospective, g);
+      if (loss > 0) negGearAddBack += loss * investmentTaxRate(prospective, g, year);
     }
   }
 
@@ -484,6 +506,7 @@ export function simulate(globals, investments, opts = {}) {
       ipEquity,
       totalDebt,
       netWorth,
+      protectedCashBuffer: cashBufferForYear(g, year),
       usableEquity: usablePporEquity + usableIpEquity,
     };
   };
@@ -509,7 +532,7 @@ export function simulate(globals, investments, opts = {}) {
     const deductiblePporDebt = deductiblePporDebtLots.reduce((sum, lot) => sum + lot.amount, 0);
     const deductibleInterestBase = Math.min(Math.max(0, deductiblePporDebt), Math.max(0, ppor.loan - offsetForMortgage));
     const deductiblePporInterest = deductibleInterestBase * pporLoanRate;
-    const deductiblePporTaxBenefit = deductibleDebtTaxBenefit(deductiblePporDebtLots, pporLoanRate, deductibleInterestBase);
+    const deductiblePporTaxBenefit = deductibleDebtTaxBenefit(deductiblePporDebtLots, pporLoanRate, deductibleInterestBase, g, year);
     const pporPay = pporPrincipalRepaymentForYear(g, ppor, cash);
     ppor.loan = Math.max(0, ppor.loan - pporPay);
     deductiblePporDebtLots = scaleDeductibleDebtLots(deductiblePporDebtLots, ppor.loan);
@@ -560,9 +583,9 @@ export function simulate(globals, investments, opts = {}) {
         const offset = Math.min(ip.carriedLoss || 0, taxable);
         const netTaxable = taxable - offset;
         ip.carriedLoss = (ip.carriedLoss || 0) - offset;
-        tax = netTaxable * investmentTaxRate(ip, g);
+        tax = netTaxable * investmentTaxRate(ip, g, year);
       } else if (negGearAllowed) {
-        tax = taxable * investmentTaxRate(ip, g); // refund (negative tax)
+        tax = taxable * investmentTaxRate(ip, g, year); // refund (negative tax)
       } else {
         ip.carriedLoss = (ip.carriedLoss || 0) + (-taxable);
         tax = 0;
@@ -614,7 +637,7 @@ export function simulate(globals, investments, opts = {}) {
       const warningStart = yearLog.warnings.length;
       if (inv.type === 'stock') {
         const amt = inv.amount;
-        const minCashBuffer = g.minCashBuffer || 0;
+        const minCashBuffer = cashBufferForYear(g, year);
         const { source, cashUsed, equityDraw } = investmentFundingSplit(inv, amt);
         const pporUsable = usablePporEquityForYear(ppor, g, year);
         const usableEquity = pporUsable; // Equity draws are currently modelled only as PPOR-secured top-ups.
@@ -680,14 +703,15 @@ export function simulate(globals, investments, opts = {}) {
         const annualRentAdded = inv.annualRentAdded ?? g.development?.annualRentAdded ?? 28600;
         const annualCostsAdded = inv.annualCostsAdded ?? g.development?.annualCostsAdded ?? 5720;
         const { cashUsed, equityDraw: developmentLoan } = investmentFundingSplit(inv, buildCost);
+        const minCashBuffer = cashBufferForYear(g, year);
         let ok = true;
         let mortgageAssessment = null;
         if (!target || !target.developable || target.developed || year - target.year < minimumWaitYears) {
           yearLog.warnings.push(`Development unavailable for ${inv.name}: eligible land-rich property and wait period required`);
           ok = false;
         }
-        if ((cash - cashUsed) < (g.minCashBuffer || 0)) {
-          yearLog.warnings.push(`Cash shortfall: need ${fmt(cashUsed)} for ${inv.name}, usable ${fmt(Math.max(0, cash - (g.minCashBuffer || 0)))} after buffer ${fmt(g.minCashBuffer || 0)}`);
+        if ((cash - cashUsed) < minCashBuffer) {
+          yearLog.warnings.push(`Cash shortfall: need ${fmt(cashUsed)} for ${inv.name}, usable ${fmt(Math.max(0, cash - minCashBuffer))} after buffer ${fmt(minCashBuffer)}`);
           ok = false;
         }
         if (target) {
@@ -799,7 +823,7 @@ export function simulate(globals, investments, opts = {}) {
           year,
         );
         let ok = true;
-        const minCashBuffer = g.minCashBuffer || 0;
+        const minCashBuffer = cashBufferForYear(g, year);
         if ((cash - cashUsed) < minCashBuffer) {
           const usableNow = Math.max(0, cash - minCashBuffer);
           yearLog.warnings.push(`Cash shortfall: need ${fmt(cashUsed)} for ${inv.name}, usable ${fmt(usableNow)} after buffer ${fmt(minCashBuffer)}`); ok = false;
@@ -889,8 +913,9 @@ export function simulate(globals, investments, opts = {}) {
       yearLog.warnings.push(`Cash negative: ${fmt(cash)}`);
       totalInvestedShortfall += -cash;
     }
-    if (g.enforceOngoingCashBuffer !== false && cash >= 0 && cash < (g.minCashBuffer || 0)) {
-      yearLog.warnings.push(`Cash reserve breached: ${fmt(cash)} < protected buffer ${fmt(g.minCashBuffer || 0)}`);
+    const protectedCashBuffer = cashBufferForYear(g, year);
+    if (g.enforceOngoingCashBuffer !== false && cash >= 0 && cash < protectedCashBuffer) {
+      yearLog.warnings.push(`Cash reserve breached: ${fmt(cash)} < protected buffer ${fmt(protectedCashBuffer)}`);
     }
 
     const totalIpValue = ips.filter(p=>year>=p.year).reduce((s,p)=>s+p.value,0);
@@ -908,7 +933,7 @@ export function simulate(globals, investments, opts = {}) {
       ipValue: totalIpValue, ipLoan: totalIpLoan,
       ipCount: ips.filter(p=>year>=p.year).length,
       ipCashflow: ipNetCashflow,
-      netWorth, totalDebt,
+      netWorth, totalDebt, protectedCashBuffer,
       dtiUsed: totalDebt / householdGross(g, year),
       borrowingRoom: Math.min(capNow.dtiRoom, capNow.servRoom),
       decisionCash,

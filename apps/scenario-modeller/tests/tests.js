@@ -6,6 +6,7 @@
 import {
   START_YEAR, END_YEAR, AVAILABLE_TO_INVEST, INITIAL_STATE, DEFAULT_GLOBALS,
   simulate, borrowingCapacity, assessScenarioMortgage, afterTaxIncome, householdGross, householdNet,
+  cashBufferForYear, investmentTaxRate,
   defaultGrowthScheduleForProperty, propertyGrowthPctForYear, defaultRentGrowthScheduleForProperty, rentGrowthPctForYear, priceBandThresholdsForYear, availableToInvestForYear,
   pporPrincipalRepaymentForYear, getRow, allWarnings,
 } from '../engine.js';
@@ -73,6 +74,16 @@ test('Household gross sums both incomes (200k + 67k = 267k)', () => {
 });
 test('Household gross grows by incomeGrowthPct in future years', () => {
   near(householdGross(G, 2028), 267000 * Math.pow(1 + G.incomeGrowthPct/100, 2), 1);
+});
+test('Primary income can cease from a specified year', () => {
+  const globals = { ...G, primaryIncomeCeasesYear: 2028 };
+  near(householdGross(globals, 2027), (G.grossIncome + G.partnerGrossIncome) * 1.025, 0.01);
+  near(householdGross(globals, 2028), G.partnerGrossIncome * 1.025 ** 2, 0.01);
+});
+test('Primary investment tax rate drops when primary salary ceases', () => {
+  const globals = { ...G, primaryIncomeCeasesYear: 2028 };
+  near(investmentTaxRate({ primaryOwnershipPct: 100 }, globals, 2027), G.primaryMarginalTaxRate, 0.0001);
+  eq(investmentTaxRate({ primaryOwnershipPct: 100 }, globals, 2028), 0);
 });
 test('Household net taxes each earner independently', () => {
   // Each gets their own brackets/Medicare, NOT joint.
@@ -234,6 +245,22 @@ test('Scenario adapter reproduces the Ria and Deep lender result', () => {
   eq(result.lender.nsiCapacity, 744640);
   eq(result.lender.constrainedMaximum, 418000);
   eq(result.application.assessmentDate, '2026-12-31');
+});
+test('ING assessment removes primary salary from the configured cessation year', () => {
+  const globals = { ...G, primaryIncomeCeasesYear: 2028 };
+  const result = assessScenarioMortgage(globals, [], { value: 1100000, loan: 650000 }, samplePropertyEstablished, { baseLoan: 560000, equityDraw: 0 }, 2028);
+  eq(result.application.applicants[0].incomeItems[0].annualAmount, 0);
+  near(result.application.applicants[1].incomeItems[0].annualAmount, G.partnerGrossIncome * 1.025 ** 2, 0.01);
+});
+test('ING HEM floors household income at zero after investment deductions', () => {
+  const result = evaluateIngServiceability({
+    applicants: [{ id: 'a', incomeItems: [{ category: 'payg', annualAmount: 0 }], hasHelpDebt: false }],
+    households: [{ members: [0], postcode: '2762', dependants: 0 }],
+    rentalProperties: [],
+    liabilities: [],
+    proposedLoans: [{ purpose: 'investment', securityValue: 1000000, principal: 700000, currentRate: 0.063, termMonths: 360, repaymentType: 'PI', ownership: { a: 1 } }],
+  });
+  truthy(Number.isFinite(result.livingExpenseMonthly));
 });
 test('ING HEM uses household income band and remote uplift', () => {
   near(ingHemMonthly({ annualHemIncome: 263099.6, applicantCount: 2, dependants: 0, postcode: '2762' }), 4852.77, 0.01);
@@ -475,6 +502,11 @@ test('Stock buys respect protected cash buffer', () => {
   const warns = allWarnings(sim).filter(w => /Cash shortfall/.test(w.warning));
   truthy(warns.length > 0, 'expected stock cash shortfall warning');
 });
+test('Protected cash buffer compounds by its configured inflation rate', () => {
+  const globals = { ...G, minCashBuffer: 88000, cashBufferInflationPct: 2.5 };
+  near(cashBufferForYear(globals, 2027), 90200, 0.01);
+  near(cashBufferForYear(globals, 2049), 155285.74, 0.01);
+});
 test('Equity shortfall warns when drawing more than 80% LVR allows', () => {
   const plan = [{ ...samplePropertyEquity, year: 2026 }]; // usable equity in 2026 is only ~$117k
   const sim = simulate(G, plan);
@@ -590,6 +622,15 @@ test('Equivalent financial states are deduplicated before pruning', () => {
   const result = dedupeCandidates([a,b,c]);
   eq(result.length, 2);
   truthy(result.includes(b));
+});
+test('Seeded optimiser preserves its forced initial action', () => {
+  const forced = { id: 'forced', name: 'Forced stock', type: 'stock', year: 2027, amount: 25000, depositSource: 'cash', cashFundingPct: 100, owner: 'partner', primaryOwnershipPct: 0 };
+  const cfg = parseArgs(['--max-buys','2','--time-limit-minutes','1','--asset-types','stock','--min-stock-amount','25000','--max-stock-amount','25000','--stock-step','25000','--funding-step-pct','100','--ownership-pcts','0','--start-year','2028','--end-year','2028']);
+  const result = optimise(G, cfg, { initialPlan: [forced] });
+  eq(result.best.plan[0].id, 'forced');
+  eq(result.best.plan[0].year, 2027);
+  eq(result.best.plan.length, 2);
+  eq(result.config.initialPlans[0][0].year, 2027);
 });
 
 section('Deterministic & no NaN');

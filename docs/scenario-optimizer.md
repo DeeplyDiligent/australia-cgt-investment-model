@@ -97,14 +97,13 @@ npm run optimize -- \
 
 Use `--exact` only on a deliberately small grid. All range values, years and steps are validated; invalid or non-positive steps fail immediately.
 
-## Requirements for the next optimiser run
+## Constrained-run settings
 
-Do not start this run until the user requests it.
-
-- Start with an $88,000 protected cash reserve in 2026 and increase the required reserve by 2.5% each year.
-- Use `hybrid-ing`, the ING 36.2.2/config 118 mortgage assessment plus the model's planning safeguards. Do not use the legacy approximation.
-- Use the $10,000 default combined credit card limit unless the user changes it.
-- Record the cash-buffer inflation rate and mortgage assessment mode in the saved run configuration and artifact.
+- `cashBufferInflationPct` compounds the protected reserve from its 2026 base amount. The forced-2027 scenario uses $88,000 and 2.5% annual inflation.
+- `primaryIncomeCeasesYear` and `partnerIncomeCeasesYear` can remove an applicant's salary from lender assessments in a specified year.
+- Use `hybrid-ing`, the ING 36.2.2/config 118 mortgage assessment plus the model's planning safeguards, for decision scenarios.
+- The default combined credit card limit is $10,000.
+- `npm run optimize:forced-2027` reproduces the constrained run with a $700,000 property in 2027, $650 weekly starting rent, 5% fixed growth, and Ria's salary removed from 2028.
 
 ## Interest-rate stress reminder
 

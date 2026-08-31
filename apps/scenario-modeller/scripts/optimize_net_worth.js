@@ -173,7 +173,23 @@ function publicAction(action) {
   const common = { type: action.type, year: action.year, depositSource: action.depositSource, cashFundingPct: action.cashFundingPct };
   if (action.type === 'stock') return { ...common, amount: action.amount, owner: action.owner, primaryOwnershipPct: action.primaryOwnershipPct };
   if (action.type === 'development') return { ...common, targetId: action.targetId, buildCost: action.buildCost, valueAdded: action.valueAdded, annualRentAdded: action.annualRentAdded, minimumWaitYears: action.minimumWaitYears };
-  return { ...common, price: action.price, subtype: action.subtype, depositPct: action.depositPct, yieldPct: action.yieldPct, interestPct: action.interestPct, owner: action.owner, primaryOwnershipPct: action.primaryOwnershipPct, profileId: action.profileId, developable: action.developable };
+  return {
+    ...common,
+    price: action.price,
+    subtype: action.subtype,
+    depositPct: action.depositPct,
+    yieldPct: action.yieldPct,
+    annualRent: action.annualRent,
+    rentGrowthPct: action.rentGrowthPct,
+    growthMode: action.growthMode,
+    growthPct: action.growthPct,
+    growthSchedule: action.growthSchedule,
+    interestPct: action.interestPct,
+    owner: action.owner,
+    primaryOwnershipPct: action.primaryOwnershipPct,
+    profileId: action.profileId,
+    developable: action.developable,
+  };
 }
 
 function actionKey(action) {
@@ -374,11 +390,11 @@ function bestSummary(best){return {additionalInvestments:best.plan.length,finalN
 function writeProgress(cfg,payload){if(cfg.bestJson)writeFileSync(cfg.bestJson,JSON.stringify(payload,null,2));}
 function appendProgress(cfg,payload){if(cfg.bestJsonl)appendFileSync(cfg.bestJsonl,`${JSON.stringify(payload)}\n`);}
 
-function localMutations(plan, cfg) {
+function localMutations(plan, cfg, lockedActionCount = 0) {
   const output = [];
   const ownerChoices = csvNumbers(cfg.ownershipPcts,'ownershipPcts');
   const depositChoices = csvNumbers(cfg.depositPcts,'depositPcts');
-  for (let index=0; index<plan.length; index++) {
+  for (let index=lockedActionCount; index<plan.length; index++) {
     const action = plan[index];
     const variants = [];
     for (const delta of [-1,1]) {
@@ -404,16 +420,36 @@ function localMutations(plan, cfg) {
   return output;
 }
 
-export function optimise(globals, cfg) {
+export function optimise(globals, cfg, options = {}) {
   validateConfig(cfg);
+  const suppliedPlans = options.initialPlans || [options.initialPlan || []];
+  const initialPlans = suppliedPlans.map(plan => [...plan].sort((a,b)=>a.year-b.year||actionKey(a).localeCompare(actionKey(b))));
+  if (!initialPlans.length) throw new Error('initialPlans cannot be empty');
+  const lockedActionCount = initialPlans[0].length;
+  if (initialPlans.some(plan => plan.length !== lockedActionCount)) throw new Error('all initialPlans must have the same number of actions');
+  if (lockedActionCount > cfg.maxBuys) throw new Error('initialPlan cannot contain more actions than maxBuys');
+  if (cfg.onePerYear && initialPlans.some(plan => new Set(plan.map(item=>item.year)).size !== plan.length)) throw new Error('initialPlan violates one-per-year');
   const dimensions = dimensionsFromConfig(cfg);
   const started = performance.now();
   const deadline = started + cfg.timeLimitMinutes*60000;
-  const empty = evaluatePlan(globals,[]);
-  let states=[candidateFrom([],empty,cfg.startYear,'')];
-  let best=states[0], evaluations=0, stoppedEarly=false, stopReason='search-exhausted', complete=true;
-  const seenPlans=new Set(['[]']);
-  const shallowestStateDepth = new Map([[states[0].stateKey, 0]]);
+  let states = [];
+  const rejectedInitialPlans = [];
+  for (const plan of initialPlans) {
+    const result = evaluatePlan(globals,plan);
+    if (!result.feasible) {
+      rejectedInitialPlans.push({ plan: publicPlan(plan), warnings: result.warnings });
+      continue;
+    }
+    const nextYear = plan.length
+      ? Math.max(cfg.startYear, Math.max(...plan.map(item=>item.year)) + (cfg.onePerYear ? 1 : 0))
+      : cfg.startYear;
+    states.push(candidateFrom(plan,result,nextYear,''));
+  }
+  if (!states.length) throw new Error(`all initial plans are infeasible: ${rejectedInitialPlans.flatMap(item=>item.warnings.map(warning=>warning.warning)).join('; ') || 'investment skipped'}`);
+  let best=states.reduce((winner,candidate)=>candidateBetter(candidate,winner)?candidate:winner,null), evaluations=0, stoppedEarly=false, stopReason='search-exhausted', complete=true;
+  const seenPlans=new Set(initialPlans.map(planSignature));
+  const shallowestStateDepth = new Map(states.map(state=>[state.stateKey,lockedActionCount]));
+  const outputConfig = { ...cfg, initialPlans: initialPlans.map(publicPlan), rejectedInitialPlans };
   if(cfg.bestJsonl)writeFileSync(cfg.bestJsonl,'');
 
   const shouldStop=()=>{
@@ -422,12 +458,12 @@ export function optimise(globals, cfg) {
     return false;
   };
   const recordBest=(depth,kind='new-best')=>{
-    const event={kind,depth,evaluations,foundAt:new Date().toISOString(),elapsedSeconds:(performance.now()-started)/1000,complete:false,exact:false,exactRequested:cfg.exact,stopReason:null,config:cfg,globals,best:bestSummary(best),scenario:scenarioPayload(globals,best.plan),scenarioUrl:scenarioUrl(globals,best.plan)};
+    const event={kind,depth,evaluations,foundAt:new Date().toISOString(),elapsedSeconds:(performance.now()-started)/1000,complete:false,exact:false,exactRequested:cfg.exact,stopReason:null,config:outputConfig,globals,best:bestSummary(best),scenario:scenarioPayload(globals,best.plan),scenarioUrl:scenarioUrl(globals,best.plan)};
     appendProgress(cfg,event);writeProgress(cfg,event);
   };
   recordBest(0,'initial');
 
-  for(let depth=1;depth<=cfg.maxBuys;depth++){
+  for(let depth=lockedActionCount+1;depth<=cfg.maxBuys;depth++){
     const generated=[];
     for(const state of states){
       for(const action of sampledActionsForState(state,globals,cfg,dimensions)){
@@ -462,7 +498,7 @@ export function optimise(globals, cfg) {
     let seeds=diverseSelect([best,...states],Math.min(20,states.length+1));
     for(let round=0;round<3&&!shouldStop();round++){
       const improved=[];
-      for(const seed of seeds){for(const plan of localMutations(seed.plan,cfg)){
+      for(const seed of seeds){for(const plan of localMutations(seed.plan,cfg,lockedActionCount)){
         if(shouldStop()){stoppedEarly=true;complete=false;break;}
         const signature=planSignature(plan);if(seenPlans.has(signature))continue;seenPlans.add(signature);
         const result=evaluatePlan(globals,plan);evaluations++;if(!result.feasible)continue;
@@ -475,9 +511,9 @@ export function optimise(globals, cfg) {
 
   if(stoppedEarly)complete=false;
   const elapsedSeconds=(performance.now()-started)/1000;
-  const payload={updatedAt:new Date().toISOString(),evaluations,elapsedSeconds,complete,exact:cfg.exact&&complete,stopReason:complete?'search-exhausted':stopReason,config:cfg,best:bestSummary(best),scenarioUrl:scenarioUrl(globals,best.plan)};
+  const payload={updatedAt:new Date().toISOString(),evaluations,elapsedSeconds,complete,exact:cfg.exact&&complete,stopReason:complete?'search-exhausted':stopReason,config:outputConfig,globals,best:bestSummary(best),scenario:scenarioPayload(globals,best.plan),scenarioUrl:scenarioUrl(globals,best.plan)};
   writeProgress(cfg,payload);
-  return {best,evaluations,elapsedSeconds,complete,exact:cfg.exact&&complete,stopReason:payload.stopReason,config:cfg,url:payload.scenarioUrl};
+  return {best,evaluations,elapsedSeconds,complete,exact:cfg.exact&&complete,stopReason:payload.stopReason,config:outputConfig,url:payload.scenarioUrl};
 }
 
 function main(){

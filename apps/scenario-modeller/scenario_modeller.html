@@ -689,6 +689,10 @@ function LeftPanel({ globals, setGlobals, sim, resetAll, copyShareLink, openScen
           <${NumField} label="Partner gross income" value=${globals.partnerGrossIncome} step=${1000} onChange=${v=>set('partnerGrossIncome',v)} />
         </div>
         <${NumField} label="Income growth" suffix="%/yr" value=${globals.incomeGrowthPct ?? 0} step=${0.1} onChange=${v=>set('incomeGrowthPct',v)} />
+        <div class="row">
+          <${NumField} label="Your income ceases in" value=${globals.primaryIncomeCeasesYear ?? 0} step=${1} onChange=${v=>set('primaryIncomeCeasesYear',v > 0 ? v : null)} />
+          <${NumField} label="Partner income ceases in" value=${globals.partnerIncomeCeasesYear ?? 0} step=${1} onChange=${v=>set('partnerIncomeCeasesYear',v > 0 ? v : null)} />
+        </div>
         <div class="muted" style="margin-top:4px">Household gross: <strong style="color:var(--text)">${fmt(householdGross(globals))}</strong> now / <strong style="color:var(--text)">${fmt(householdGross(globals, END_YEAR))}</strong> in ${END_YEAR} · net: <strong style="color:var(--text)">${fmt(householdNet(globals))}</strong> now</div>
         <div class="row">
           <${NumField} label="Your MTR" suffix="0-1" value=${globals.primaryMarginalTaxRate ?? globals.marginalTaxRate} step=${0.01} onChange=${v=>set('primaryMarginalTaxRate',v)} />
@@ -777,7 +781,10 @@ function LeftPanel({ globals, setGlobals, sim, resetAll, copyShareLink, openScen
           <input type="checkbox" checked=${!!globals.includeNegativeGearingInServiceability} onChange=${e=>set('includeNegativeGearingInServiceability',e.target.checked)} />
           Include negative gearing in serviceability
         </label>
-        <${NumField} label="Protected cash buffer" suffix="$" value=${globals.minCashBuffer || 0} step=${1000} onChange=${v=>set('minCashBuffer',v)} />
+        <div class="row">
+          <${NumField} label="Protected cash buffer" suffix="$ in 2026" value=${globals.minCashBuffer || 0} step=${1000} onChange=${v=>set('minCashBuffer',v)} />
+          <${NumField} label="Buffer inflation" suffix="%/yr" value=${globals.cashBufferInflationPct || 0} step=${0.1} onChange=${v=>set('cashBufferInflationPct',v)} />
+        </div>
         <label>Cash-funded investment tracing</label>
         <select value=${globals.investmentFundingStrategy || 'redraw'} onChange=${e=>set('investmentFundingStrategy',e.target.value)}>
           <option value="redraw">Repay PPOR then redraw into traced investment split</option>
