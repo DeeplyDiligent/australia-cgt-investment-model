@@ -33,6 +33,8 @@ export const DEFAULT_GLOBALS = {
   incomeGrowthPct: 2.5,         // annual wage/income uplift used for future borrowing capacity
   primaryIncomeCeasesYear: null,
   partnerIncomeCeasesYear: null,
+  primaryZeroIncomeYears: [],
+  partnerZeroIncomeYears: [],
   marginalTaxRate: 0.47,        // legacy fallback for old scenarios without ownership details
   primaryMarginalTaxRate: 0.47,
   partnerMarginalTaxRate: 0.30,
@@ -74,6 +76,7 @@ export const DEFAULT_GLOBALS = {
   investmentFundingStrategy: 'redraw', // repay PPOR, then redraw into a separately traced investment split
   purchaseTiming: 'end-year',
   enforceOngoingCashBuffer: true,
+  temporaryCashBufferDipYears: [],
   development: {
     buildCost: 328000,
     valueAdded: 295200,
@@ -147,12 +150,15 @@ export function incomeFactorForYear(g, year = START_YEAR) {
   const growth = (g.incomeGrowthPct ?? 0) / 100;
   return Math.pow(1 + growth, Math.max(0, year - START_YEAR));
 }
+function includesYear(years, year) {
+  return Array.isArray(years) && years.map(Number).includes(Number(year));
+}
 export function primaryGrossIncomeForYear(g, year = START_YEAR) {
-  if (g.primaryIncomeCeasesYear != null && year >= Number(g.primaryIncomeCeasesYear)) return 0;
+  if (includesYear(g.primaryZeroIncomeYears, year) || (g.primaryIncomeCeasesYear != null && year >= Number(g.primaryIncomeCeasesYear))) return 0;
   return (g.grossIncome || 0) * incomeFactorForYear(g, year);
 }
 export function partnerGrossIncomeForYear(g, year = START_YEAR) {
-  if (g.partnerIncomeCeasesYear != null && year >= Number(g.partnerIncomeCeasesYear)) return 0;
+  if (includesYear(g.partnerZeroIncomeYears, year) || (g.partnerIncomeCeasesYear != null && year >= Number(g.partnerIncomeCeasesYear))) return 0;
   return (g.partnerGrossIncome || 0) * incomeFactorForYear(g, year);
 }
 export function householdGross(g, year = START_YEAR) {
@@ -166,6 +172,10 @@ export function cashBufferForYear(globals, year = START_YEAR) {
   const base = Math.max(0, Number(globals.minCashBuffer) || 0);
   const inflation = (Number(globals.cashBufferInflationPct) || 0) / 100;
   return base * Math.pow(1 + inflation, Math.max(0, year - START_YEAR));
+}
+
+export function cashBufferEnforcedForYear(globals, year = START_YEAR) {
+  return globals.enforceOngoingCashBuffer !== false && !includesYear(globals.temporaryCashBufferDipYears, year);
 }
 
 export function growthSchedulePhase(years, pct) {
@@ -211,10 +221,10 @@ export function ownershipPrimaryPct(investment) {
 }
 
 export function investmentTaxRate(investment, globals = DEFAULT_GLOBALS, year = START_YEAR) {
-  const primaryRate = globals.primaryIncomeCeasesYear != null && year >= Number(globals.primaryIncomeCeasesYear)
+  const primaryRate = primaryGrossIncomeForYear(globals, year) <= 0
     ? 0
     : globals.primaryMarginalTaxRate ?? globals.marginalTaxRate ?? 0;
-  const partnerRate = globals.partnerIncomeCeasesYear != null && year >= Number(globals.partnerIncomeCeasesYear)
+  const partnerRate = partnerGrossIncomeForYear(globals, year) <= 0
     ? 0
     : globals.partnerMarginalTaxRate ?? globals.marginalTaxRate ?? 0;
   const primaryShare = ownershipPrimaryPct(investment) / 100;
@@ -329,8 +339,12 @@ export function growthScheduleSummary(schedule) {
 
 export function availableToInvestForYear(globals, year) {
   const base = AVAILABLE_TO_INVEST[year] || 0;
-  if (year !== START_YEAR) return base;
-  return base * (globals.currentYearSurplusFraction ?? 1);
+  const factor = incomeFactorForYear(globals, year);
+  const baselineNetIncome = afterTaxIncome((globals.grossIncome || 0) * factor) + afterTaxIncome((globals.partnerGrossIncome || 0) * factor);
+  const actualNetIncome = householdNet(globals, year);
+  const adjusted = base - (baselineNetIncome - actualNetIncome);
+  if (year !== START_YEAR) return adjusted;
+  return adjusted * (globals.currentYearSurplusFraction ?? 1);
 }
 
 export function pporPrincipalRepaymentForYear(globals, ppor, cashOffset = 0) {
@@ -914,7 +928,7 @@ export function simulate(globals, investments, opts = {}) {
       totalInvestedShortfall += -cash;
     }
     const protectedCashBuffer = cashBufferForYear(g, year);
-    if (g.enforceOngoingCashBuffer !== false && cash >= 0 && cash < protectedCashBuffer) {
+    if (cashBufferEnforcedForYear(g, year) && cash >= 0 && cash < protectedCashBuffer) {
       yearLog.warnings.push(`Cash reserve breached: ${fmt(cash)} < protected buffer ${fmt(protectedCashBuffer)}`);
     }
 

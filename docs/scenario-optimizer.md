@@ -100,10 +100,11 @@ Use `--exact` only on a deliberately small grid. All range values, years and ste
 ## Constrained-run settings
 
 - `cashBufferInflationPct` compounds the protected reserve from its 2026 base amount. The forced-2027 scenario uses $88,000 and 2.5% annual inflation.
-- `primaryIncomeCeasesYear` and `partnerIncomeCeasesYear` can remove an applicant's salary from lender assessments in a specified year.
+- `primaryZeroIncomeYears` and `partnerZeroIncomeYears` model temporary unpaid leave. They reduce household cash flow and lender income in those years, then restore the normal growth path afterward.
+- `temporaryCashBufferDipYears` permits an end-of-year reserve shortfall only in named years. Transaction funding still checks the full inflation-adjusted reserve, and enforcement resumes automatically afterward.
 - Use `hybrid-ing`, the ING 36.2.2/config 118 mortgage assessment plus the model's planning safeguards, for decision scenarios.
 - The default combined credit card limit is $10,000.
-- `npm run optimize:forced-2027` reproduces the constrained run with a $700,000 property in 2027, $650 weekly starting rent, 5% fixed growth, and Ria's salary removed from 2028.
+- `npm run optimize:forced-2027` reproduces the constrained run with a $700,000 property in 2027, $650 weekly starting rent, 5% fixed growth, and no salary for Ria during 2028 only.
 
 ## Interest-rate stress reminder
 

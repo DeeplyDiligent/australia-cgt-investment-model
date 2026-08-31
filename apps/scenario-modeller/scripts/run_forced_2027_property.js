@@ -27,7 +27,7 @@ const cfg = parseArgs([
   '--debug',
 ]);
 
-cfg.scenarioName = 'Forced $700k property in 2027; Ria salary ceases in 2028';
+cfg.scenarioName = 'Forced $700k property in 2027; Ria has no salary in 2028';
 cfg.forcedProperty = {
   year: 2027,
   requestedTiming: 'beginning-of-year',
@@ -38,8 +38,9 @@ cfg.forcedProperty = {
   growthPct: 5,
   growthMode: 'fixed',
 };
-cfg.incomeChange = { primaryApplicant: 'Ria', ceasesYear: 2028 };
+cfg.incomeChange = { primaryApplicant: 'Ria', zeroIncomeYears: [2028], resumesWithNormalGrowth: 2029 };
 cfg.cashBuffer = { baseYear: 2026, baseAmount: 88000, inflationPct: 2.5 };
+cfg.temporaryCashBufferDip = { allowedYears: [2028], fullBufferRestoredFrom: 2029 };
 cfg.mortgageAssessment = 'hybrid-ing';
 
 const globals = {
@@ -48,7 +49,9 @@ const globals = {
   minCashBuffer: 88000,
   cashBufferInflationPct: 2.5,
   creditCardLimit: 10000,
-  primaryIncomeCeasesYear: 2028,
+  primaryIncomeCeasesYear: null,
+  primaryZeroIncomeYears: [2028],
+  temporaryCashBufferDipYears: [2028],
 };
 
 const ownerPresets = [

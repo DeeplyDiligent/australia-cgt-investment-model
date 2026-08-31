@@ -690,8 +690,8 @@ function LeftPanel({ globals, setGlobals, sim, resetAll, copyShareLink, openScen
         </div>
         <${NumField} label="Income growth" suffix="%/yr" value=${globals.incomeGrowthPct ?? 0} step=${0.1} onChange=${v=>set('incomeGrowthPct',v)} />
         <div class="row">
-          <${NumField} label="Your income ceases in" value=${globals.primaryIncomeCeasesYear ?? 0} step=${1} onChange=${v=>set('primaryIncomeCeasesYear',v > 0 ? v : null)} />
-          <${NumField} label="Partner income ceases in" value=${globals.partnerIncomeCeasesYear ?? 0} step=${1} onChange=${v=>set('partnerIncomeCeasesYear',v > 0 ? v : null)} />
+          <label>Your zero-income years<input type="text" value=${(globals.primaryZeroIncomeYears || []).join(', ')} placeholder="e.g. 2028" onInput=${e=>set('primaryZeroIncomeYears',e.target.value.split(',').map(value=>Number(value.trim())).filter(Number.isFinite))} /></label>
+          <label>Partner zero-income years<input type="text" value=${(globals.partnerZeroIncomeYears || []).join(', ')} placeholder="e.g. 2028" onInput=${e=>set('partnerZeroIncomeYears',e.target.value.split(',').map(value=>Number(value.trim())).filter(Number.isFinite))} /></label>
         </div>
         <div class="muted" style="margin-top:4px">Household gross: <strong style="color:var(--text)">${fmt(householdGross(globals))}</strong> now / <strong style="color:var(--text)">${fmt(householdGross(globals, END_YEAR))}</strong> in ${END_YEAR} · net: <strong style="color:var(--text)">${fmt(householdNet(globals))}</strong> now</div>
         <div class="row">
@@ -785,6 +785,7 @@ function LeftPanel({ globals, setGlobals, sim, resetAll, copyShareLink, openScen
           <${NumField} label="Protected cash buffer" suffix="$ in 2026" value=${globals.minCashBuffer || 0} step=${1000} onChange=${v=>set('minCashBuffer',v)} />
           <${NumField} label="Buffer inflation" suffix="%/yr" value=${globals.cashBufferInflationPct || 0} step=${0.1} onChange=${v=>set('cashBufferInflationPct',v)} />
         </div>
+        <label>Temporary buffer-dip years<input type="text" value=${(globals.temporaryCashBufferDipYears || []).join(', ')} placeholder="e.g. 2028" onInput=${e=>set('temporaryCashBufferDipYears',e.target.value.split(',').map(value=>Number(value.trim())).filter(Number.isFinite))} /></label>
         <label>Cash-funded investment tracing</label>
         <select value=${globals.investmentFundingStrategy || 'redraw'} onChange=${e=>set('investmentFundingStrategy',e.target.value)}>
           <option value="redraw">Repay PPOR then redraw into traced investment split</option>

@@ -6,7 +6,7 @@
 import {
   START_YEAR, END_YEAR, AVAILABLE_TO_INVEST, INITIAL_STATE, DEFAULT_GLOBALS,
   simulate, borrowingCapacity, assessScenarioMortgage, afterTaxIncome, householdGross, householdNet,
-  cashBufferForYear, investmentTaxRate,
+  cashBufferForYear, cashBufferEnforcedForYear, investmentTaxRate,
   defaultGrowthScheduleForProperty, propertyGrowthPctForYear, defaultRentGrowthScheduleForProperty, rentGrowthPctForYear, priceBandThresholdsForYear, availableToInvestForYear,
   pporPrincipalRepaymentForYear, getRow, allWarnings,
 } from '../engine.js';
@@ -79,6 +79,17 @@ test('Primary income can cease from a specified year', () => {
   const globals = { ...G, primaryIncomeCeasesYear: 2028 };
   near(householdGross(globals, 2027), (G.grossIncome + G.partnerGrossIncome) * 1.025, 0.01);
   near(householdGross(globals, 2028), G.partnerGrossIncome * 1.025 ** 2, 0.01);
+});
+test('Primary zero-income year resumes on the existing growth path', () => {
+  const globals = { ...G, primaryZeroIncomeYears: [2028] };
+  near(householdGross(globals, 2028), G.partnerGrossIncome * 1.025 ** 2, 0.01);
+  near(householdGross(globals, 2029), (G.grossIncome + G.partnerGrossIncome) * 1.025 ** 3, 0.01);
+});
+test('Zero-income year reduces investable surplus by the lost after-tax salary', () => {
+  const globals = { ...G, primaryZeroIncomeYears: [2028] };
+  const projectedPrimaryGross = G.grossIncome * 1.025 ** 2;
+  near(availableToInvestForYear(globals, 2028), AVAILABLE_TO_INVEST[2028] - afterTaxIncome(projectedPrimaryGross), 0.01);
+  eq(availableToInvestForYear(globals, 2029), AVAILABLE_TO_INVEST[2029]);
 });
 test('Primary investment tax rate drops when primary salary ceases', () => {
   const globals = { ...G, primaryIncomeCeasesYear: 2028 };
@@ -251,6 +262,13 @@ test('ING assessment removes primary salary from the configured cessation year',
   const result = assessScenarioMortgage(globals, [], { value: 1100000, loan: 650000 }, samplePropertyEstablished, { baseLoan: 560000, equityDraw: 0 }, 2028);
   eq(result.application.applicants[0].incomeItems[0].annualAmount, 0);
   near(result.application.applicants[1].incomeItems[0].annualAmount, G.partnerGrossIncome * 1.025 ** 2, 0.01);
+});
+test('ING assessment restores salary after a temporary zero-income year', () => {
+  const globals = { ...G, primaryZeroIncomeYears: [2028] };
+  const absent = assessScenarioMortgage(globals, [], { value: 1100000, loan: 650000 }, samplePropertyEstablished, { baseLoan: 560000, equityDraw: 0 }, 2028);
+  const resumed = assessScenarioMortgage(globals, [], { value: 1100000, loan: 650000 }, samplePropertyEstablished, { baseLoan: 560000, equityDraw: 0 }, 2029);
+  eq(absent.application.applicants[0].incomeItems[0].annualAmount, 0);
+  near(resumed.application.applicants[0].incomeItems[0].annualAmount, G.grossIncome * 1.025 ** 3, 0.01);
 });
 test('ING HEM floors household income at zero after investment deductions', () => {
   const result = evaluateIngServiceability({
@@ -506,6 +524,12 @@ test('Protected cash buffer compounds by its configured inflation rate', () => {
   const globals = { ...G, minCashBuffer: 88000, cashBufferInflationPct: 2.5 };
   near(cashBufferForYear(globals, 2027), 90200, 0.01);
   near(cashBufferForYear(globals, 2049), 155285.74, 0.01);
+});
+test('Temporary reserve dip is limited to configured years', () => {
+  const globals = { ...G, temporaryCashBufferDipYears: [2028] };
+  truthy(cashBufferEnforcedForYear(globals, 2027));
+  eq(cashBufferEnforcedForYear(globals, 2028), false);
+  truthy(cashBufferEnforcedForYear(globals, 2029));
 });
 test('Equity shortfall warns when drawing more than 80% LVR allows', () => {
   const plan = [{ ...samplePropertyEquity, year: 2026 }]; // usable equity in 2026 is only ~$117k
