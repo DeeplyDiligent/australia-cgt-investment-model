@@ -6,8 +6,32 @@
   <img src="https://img.shields.io/badge/Python-Streamlit-FF4B4B?style=for-the-badge&logo=streamlit&logoColor=white" alt="" /> <img src="https://img.shields.io/badge/Browser-Scenario%20Modeller-f59e0b?style=for-the-badge" alt="" />
 </p>
 
+## Overview
 
-This repository contains two separate investment modelling applications.
+Workspace containing two Australian investment and capital gains tax modelling applications: a Streamlit CGT policy comparison app and a browser-based investment scenario modeller.
+
+## Features
+
+- Interactive Streamlit app comparing Australian CGT policy scenarios.
+- Browser-based investment scenario modeller with optimisation scripts and run artifacts.
+- Supporting home loan interest sheets, extracted reference tables, and model documentation.
+
+## Getting Started
+
+```bash
+# Run the Streamlit policy comparison app
+cd apps/policy-comparison
+streamlit run app.py
+```
+
+## Project Layout
+
+- `apps/policy-comparison/` — Streamlit CGT policy comparison application
+- `apps/scenario-modeller/` — Browser-based scenario modeller, scripts, and artifacts
+- `data/` & `extracted/` — Reference datasets and extracted tables
+- `docs/` & `home-loan-interest-sheet/` — Supporting notes and mortgage modelling
+
+---
 
 ## Repository layout
 
